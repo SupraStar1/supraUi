@@ -954,7 +954,15 @@ end
 -- show through the top edge). The list holds its surfaces strongly until they
 -- are destroyed: as a weak key, a surface no Lua code still referenced (the
 -- sidebar fill) dropped out while it was still on screen.
-local GLASS: any = { t = 0, list = {}, halo = nil }
+local GLASS: any = { t = 0, list = {}, solid = {}, halo = nil }
+-- decoration that only reads right on a solid surface: the HUD's accent wash
+-- and the panel-coloured cover that fades it, which would stay opaque over a
+-- see-through panel (rev 37). Shown only while the glass is solid.
+function GLASS.solidOnly(o: GuiObject): any
+	GLASS.solid[o] = true
+	o.Visible = GLASS.t <= 0
+	return o
+end
 function GLASS.add(o: GuiObject): any
 	GLASS.list[o] = true
 	o.Destroying:Once(function()
@@ -971,6 +979,9 @@ function GLASS.set(t: number)
 	GLASS.t = t
 	for o in pairs(GLASS.list) do
 		o.BackgroundTransparency = t
+	end
+	for o in pairs(GLASS.solid) do
+		o.Visible = t <= 0
 	end
 	if GLASS.halo then
 		GLASS.halo.Position = UDim2.fromOffset(0, if t > 0 then 0 else 5)
@@ -3648,7 +3659,7 @@ end
 --   Name     string
 --   Icon     glyph name (default "activity")
 --   Status   string | (card) -> string      short state text on the coloured chip
---   Running  boolean | (card) -> boolean    default true; false greys the card
+--   Running  boolean | (card) -> boolean    default true; false hides the card (rev 29)
 --   PillTime string | (card) -> string      text at the end of the pill
 --   Action   { OnClick: () -> (), PlayIcon?, StopIcon? }   header button: the
 --            stop square shows while Running is true, the play triangle when false
@@ -3777,14 +3788,14 @@ do
 	-- spans the full width and starts invisible on the left, and a panel-coloured
 	-- cover fades in toward the bottom so the wash has no bottom edge either.
 	do
-		local wash = new("Frame", {
+		local wash = GLASS.solidOnly(new("Frame", {
 			Parent = panel,
 			Name = "Glow",
 			BackgroundColor3 = T.white,
 			BorderSizePixel = 0,
 			Size = UDim2.new(1, 0, 0, 150),
 			ZIndex = 1,
-		})
+		}))
 		local g = new("UIGradient", { Parent = wash, Rotation = 0 })
 		g.Transparency = NumberSequence.new({
 			NumberSequenceKeypoint.new(0, 1),
@@ -3795,14 +3806,14 @@ do
 		onAccent(function(a1, a2)
 			g.Color = accentSeq(a1, a2)
 		end)
-		local cover = new("Frame", {
+		local cover = GLASS.solidOnly(new("Frame", {
 			Parent = panel,
 			Name = "GlowFade",
 			BackgroundColor3 = T.panel,
 			BorderSizePixel = 0,
 			Size = UDim2.new(1, 0, 0, 150),
 			ZIndex = 2,
-		})
+		}))
 		local cg = new("UIGradient", { Parent = cover, Rotation = 90 })
 		cg.Transparency = NumberSequence.new({
 			NumberSequenceKeypoint.new(0, 0),
@@ -4043,8 +4054,7 @@ do
 			end
 		end
 		if not card then
-			panel.Size = UDim2.fromOffset(WIDTH, PILL_H)
-			return
+			return -- fading out: the pill keeps the size it had
 		end
 		local spec = card.spec
 		local run = card.isRunning()
@@ -4106,13 +4116,21 @@ do
 		local any = false
 		for _, card in ipairs(HUD.cards) do
 			card.shown = card.isRunning()
-			card.frame.Visible = card.shown
 			any = any or card.shown
 		end
-		top.Visible = not HUD.min and HUD.visible
-		body.Visible = not HUD.min and HUD.visible
-		pill.Visible = HUD.min and HUD.visible
-		showPanel(HUD.visible and any)
+		-- going away: the panel fades out as it stands (the last card still in
+		-- it); the next show lays it out again (rev 37)
+		if not (HUD.visible and any) then
+			showPanel(false)
+			return
+		end
+		for _, card in ipairs(HUD.cards) do
+			card.frame.Visible = card.shown
+		end
+		top.Visible = not HUD.min
+		body.Visible = not HUD.min
+		pill.Visible = HUD.min
+		showPanel(true)
 		if HUD.min then
 			pillLayout()
 		else
@@ -8931,6 +8949,16 @@ do
 		return -0.1
 	end
 
+	-- A game can destroy what this parents (clear the camera, swap it, sweep
+	-- Lighting), and setting Parent on a destroyed instance throws, so every
+	-- Parent write goes through here and a false return drops the instance; a
+	-- new one is made when it is next needed (rev 37).
+	local function parentTo(inst: Instance, p: Instance?): boolean
+		return (pcall(function()
+			inst.Parent = p
+		end))
+	end
+
 	local function setActive(want: boolean)
 		if want == active then
 			return
@@ -8946,12 +8974,12 @@ do
 					end
 				end
 			end
-			dof = dof or new("DepthOfFieldEffect", { Name = NAME, FarIntensity = 0, InFocusRadius = 0, NearIntensity = 1, FocusDistance = 0.25 })
-			dof.Parent = Lighting
-		else
-			if dof then
-				dof.Parent = nil
+			if not (dof and parentTo(dof, Lighting)) then
+				dof = new("DepthOfFieldEffect", { Name = NAME, FarIntensity = 0, InFocusRadius = 0, NearIntensity = 1, FocusDistance = 0.25 })
+				parentTo(dof :: any, Lighting)
 			end
+		else
+			-- the game's effects first, so nothing below can leave them off
 			-- ponytail: one the game turned off itself meanwhile comes back on too
 			for e in pairs(paused) do
 				pcall(function()
@@ -8959,8 +8987,13 @@ do
 				end)
 			end
 			table.clear(paused)
-			for _, e in pairs(parts) do
-				e.part.Parent = nil
+			if dof and not parentTo(dof, nil) then
+				dof = nil
+			end
+			for f, e in pairs(parts) do
+				if not parentTo(e.part, nil) then
+					parts[f] = nil
+				end
 			end
 		end
 	end
@@ -9008,7 +9041,7 @@ do
 		e.part.CFrame = cf
 		e.mesh.Offset = (p0 + p1) / 2
 		e.mesh.Scale = Vector3.new(math.abs(p1.X - p0.X), math.abs(p1.Y - p0.Y), 0) / PART_SIZE
-		e.part.Parent = cam
+		return parentTo(e.part, cam)
 	end
 
 	-- after the camera scripts (Camera priority), so the parts sit where this
@@ -9022,19 +9055,29 @@ do
 		end
 		local nz = nearPlane(cam)
 		if dof then
+			-- Enabled too: a script that switches post effects off (the preset's
+			-- "No post effects") must not end the blur the user turned on
+			dof.Enabled = true
 			dof.FarIntensity = 0
 			dof.InFocusRadius = 0
 			dof.NearIntensity = 1
 			dof.FocusDistance = 0.25 - nz
+			-- swept out of Lighting by the game: back in, or a fresh one next frame
+			if dof.Parent ~= Lighting and not parentTo(dof, Lighting) then
+				dof = nil
+				active = false
+			end
 		end
 		for f, wanted in pairs(wants) do
 			local e = parts[f]
 			if wanted() and f.Visible then
 				e = e or newPart()
 				parts[f] = e
-				place(e, cam, f, nz)
-			elseif e then
-				e.part.Parent = nil
+				if not place(e, cam, f, nz) then
+					parts[f] = nil
+				end
+			elseif e and not parentTo(e.part, nil) then
+				parts[f] = nil
 			end
 		end
 	end
