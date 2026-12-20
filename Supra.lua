@@ -1700,16 +1700,14 @@ table.insert(APP.conns, screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(
 table.insert(APP.conns, root:GetPropertyChangedSignal("AbsoluteSize"):Connect(keepOnScreen))
 
 -- target is what moves: the main window unless given. dropped runs when a drag
--- ends. Lock layout (APP.locked) holds every window where it is.
+-- ends. Lock layout (APP.locked) only holds the docked strips, so the window,
+-- the settings panel, the HUD and the keybind list still drag while it is on.
 local function makeDraggable(handle: GuiButton, target: GuiObject?, dropped: (() -> ())?)
 	local frame = target or root
 	local dragging, startMouse, startPos, startWant
 	table.insert(
 		APP.conns,
 		handle.InputBegan:Connect(function(input)
-			if APP.locked then
-				return
-			end
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				dragging = true
 				startMouse = input.Position
@@ -4069,7 +4067,8 @@ do
 		pillTime.Visible = time ~= ""
 		pillTime.Text = time
 		local wName = est(spec.Name, 13) + 2
-		local wChip = 27 + est(status, 12) + 4
+		-- Cap the status chip so a long status cannot stretch the pill past the screen.
+		local wChip = math.min(27 + est(status, 12) + 4, 220)
 		local xChip = 42 + wName + 8
 		pillName.Size = UDim2.fromOffset(wName, PILL_H)
 		pillChip.Position = UDim2.fromOffset(xChip, 11)
@@ -4333,7 +4332,11 @@ do
 			local st = tostring(resolve(spec.Status, card) or "")
 			if st ~= card.lastStatus or card.lastRun ~= run then
 				card.lastStatus, card.lastRun = st, run
-				local w = math.max(50, 27 + est(st, 12) + 4)
+				-- Never let the chip grow past the title area: leave room for the icon,
+				-- the card title and the gap, so long Status text ellipsizes in the chip
+				-- instead of spilling out of the card (the panel clips descendants).
+				local maxChipW = math.max(50, chipRight - 47 - 6 - 112)
+				local w = math.clamp(27 + est(st, 12) + 4, 50, maxChipW)
 				chip.Size = UDim2.fromOffset(w, 22)
 				chipText.Text = st
 				title.Size = UDim2.fromOffset(math.max(30, chipRight - w - 47 - 6), HEAD_H)
@@ -5110,7 +5113,8 @@ end
 
 ------------------------------------------------------------------ row kinds --
 
-local ROW_H = { toggle = 60, slider = 70, dropdown = 60, colour = 60, keybind = 60, button = 60, textbox = 60, label = 60 }
+-- Rows are one title line (46); sliders add the value-chip line over their track (62).
+local ROW_H = { toggle = 46, slider = 62, dropdown = 46, colour = 46, keybind = 46, button = 46, textbox = 46, label = 46 }
 
 -- Every row the sidebar search can find. A card opts in with a `search` field
 -- (Tab:Card and settingsCard set it); its rows are added as they are made.
@@ -5241,17 +5245,333 @@ local function rowLife(c, row: Frame, entry, api, rs, heading: boolean?)
 	end
 end
 
--- What every row has: background, divider, title, description and the
--- deviation marker. The control on the right is the caller's, as is the room
--- it needs (reserve). api is the handle the element returns: the methods every
--- row shares go on it here, and o.Disabled and o.Requires are read here.
+-- What every row has: background, divider, title and the deviation marker (the
+-- control on the right is the caller's, as is the room it needs, reserve).
+-- api is the handle the element returns: the methods every row shares go on it
+-- here, and o.Disabled and o.Requires are read here.
+--
+-- Row description note (rev 39; rev 40 rows show only their title): Desc is
+-- not drawn under the title - there is one copy of the text and it lives in
+-- the note card that opens after resting the pointer on the row for a moment.
+-- The card is drawn above the window (parented to root, outside every card and
+-- scroll clip). It sits under the row, flips above it when it would run past
+-- the window's bottom edge, and slides sideways to stay inside the window. Any
+-- click, the pointer leaving the row, or the window hiding closes it. Opening
+-- and closing ease together: the card slides a few pixels out from its row
+-- while fading in, and fades back out toward it, on the same motion curves as
+-- the window's Pop.
+-- One do block keeps the note's locals off the chunk's 200-local budget; rowBase
+-- only gets noteBind(row, hitRow, titleLabel, getDesc).
+local noteBind: (GuiObject, GuiButton, TextLabel, () -> string) -> ()
+do
+	local NOTE_W = 320
+	local NOTE_IN = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+	local NOTE_OUT = TweenInfo.new(0.11, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local NOTE_LIFT = 5 -- px the card starts toward its row and slides away from
+	local SHADOW_REST = 0.72
+	local descNote = new("Frame", {
+		Parent = root,
+		Name = "DescNote",
+		Visible = false,
+		BackgroundColor3 = T.card,
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(NOTE_W, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		ClipsDescendants = true,
+		ZIndex = 46,
+	})
+	corner(descNote, 10)
+	local noteStroke = stroke(descNote, T.line, 1, 0)
+	local noteShadow = new("Frame", {
+		Parent = root,
+		Name = "DescNoteShadow",
+		Visible = false,
+		BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+		BackgroundTransparency = SHADOW_REST,
+		BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(0, 0),
+		Size = UDim2.fromOffset(NOTE_W, 40),
+		ZIndex = 45,
+	})
+	corner(noteShadow, 10)
+	local noteEdge = new("Frame", {
+		Parent = descNote,
+		Name = "Edge",
+		BackgroundColor3 = T.white,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.new(0, 2, 1, 0),
+		ZIndex = 47,
+	})
+	accentFill(noteEdge, 90)
+	local noteBody = new("Frame", {
+		Parent = descNote,
+		Name = "Body",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(2, 0),
+		Size = UDim2.new(1, -2, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		ZIndex = 47,
+	})
+	new("UIPadding", {
+		Parent = noteBody,
+		PaddingLeft = UDim.new(0, 12),
+		PaddingRight = UDim.new(0, 13),
+		PaddingTop = UDim.new(0, 9),
+		PaddingBottom = UDim.new(0, 11),
+	})
+	new("UIListLayout", {
+		Parent = noteBody,
+		FillDirection = Enum.FillDirection.Vertical,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Padding = UDim.new(0, 3),
+	})
+	local noteTitle = label(noteBody, "", FS.desc, T.ink, Enum.FontWeight.SemiBold, 47)
+	noteTitle.Name = "Title"
+	noteTitle.LayoutOrder = 1
+	noteTitle.Size = UDim2.new(1, 0, 0, 0)
+	noteTitle.AutomaticSize = Enum.AutomaticSize.Y
+	noteTitle.TextWrapped = true
+	noteTitle.TextTruncate = Enum.TextTruncate.None
+	noteTitle.TextYAlignment = Enum.TextYAlignment.Top
+	noteTitle.LineHeight = 1.15
+	local noteText = label(noteBody, "", FS.desc, T.dim, Enum.FontWeight.Regular, 47)
+	noteText.Name = "Text"
+	noteText.LayoutOrder = 2
+	noteText.Size = UDim2.new(1, 0, 0, 0)
+	noteText.AutomaticSize = Enum.AutomaticSize.Y
+	noteText.TextWrapped = true
+	noteText.TextTruncate = Enum.TextTruncate.None
+	noteText.TextYAlignment = Enum.TextYAlignment.Top
+	noteText.LineHeight = 1.15
+
+	local noteWant: GuiObject? = nil -- row the pointer is resting on (timer pending)
+	local noteToken: any = nil
+	local noteRow: GuiObject? = nil -- row the note is showing for
+	local noteMuted: GuiObject? = nil -- row clicked while hovered: quiet until the pointer leaves
+	local noteSettle: any = nil -- heartbeat connection following the note's height while it lays out
+	-- slide/fade state (runNoteAnim)
+	local noteAlpha = 1 -- 0 shown .. 1 gone, across every surface of the card
+	local noteLift = 0 -- px the card sits off its resting spot (positive = toward the row)
+	local noteLiftSign = -1 -- -1 below the row (toward it is up), +1 flipped above
+	local noteAnim: RBXScriptConnection? = nil
+	local notePosX, notePosY, noteW, noteH = 0, 0, NOTE_W, 0
+
+	local function setNoteAlpha(a: number)
+		a = math.clamp(a, 0, 1)
+		descNote.BackgroundTransparency = a
+		noteStroke.Transparency = a
+		noteEdge.BackgroundTransparency = a
+		noteTitle.TextTransparency = a
+		noteText.TextTransparency = a
+		noteShadow.BackgroundTransparency = SHADOW_REST + (1 - SHADOW_REST) * a
+	end
+
+	-- Card and shadow at the current resting spot, plus the slide offset.
+	local function applyNotePos()
+		local y = notePosY + noteLiftSign * noteLift
+		descNote.Position = UDim2.fromOffset(notePosX, y)
+		noteShadow.Position = UDim2.fromOffset(notePosX, y + 4)
+		noteShadow.Size = UDim2.fromOffset(noteW, noteH)
+	end
+
+	local function stopNoteAnim()
+		if noteAnim then
+			noteAnim:Disconnect()
+			noteAnim = nil
+		end
+	end
+
+	-- One heartbeat eases fade and slide together; a newer call stops the old
+	-- heartbeat and starts from wherever alpha and lift had reached (no snap).
+	local function runNoteAnim(close: boolean)
+		stopNoteAnim()
+		local fromA, fromL = noteAlpha, noteLift
+		local toA, toL = if close then 1 else 0, if close then 3 else 0
+		local info = if close then NOTE_OUT else NOTE_IN
+		local t0 = os.clock()
+		noteAnim = RunService.Heartbeat:Connect(function()
+			if not descNote.Parent then
+				stopNoteAnim()
+				return
+			end
+			local p = math.clamp((os.clock() - t0) / info.Time, 0, 1)
+			local e = TweenService:GetValue(p, info.EasingStyle, info.EasingDirection)
+			noteAlpha = fromA + (toA - fromA) * e
+			noteLift = fromL + (toL - fromL) * e
+			setNoteAlpha(noteAlpha)
+			applyNotePos()
+			if p >= 1 then
+				stopNoteAnim()
+				if close and noteRow == nil then
+					descNote.Visible = false
+					noteShadow.Visible = false
+					noteAlpha, noteLift = 1, 0
+				end
+			end
+		end)
+	end
+
+	local function hideDescNote()
+		if noteSettle then
+			noteSettle:Disconnect()
+			noteSettle = nil
+		end
+		if noteRow == nil then
+			return
+		end
+		noteRow = nil
+		runNoteAnim(true)
+	end
+
+	local function placeDescNote(row: GuiObject)
+		local k = rootScale.Scale
+		if k <= 0 then
+			return
+		end
+		local rp, rsz = row.AbsolutePosition, row.AbsoluteSize
+		local rr, rws = root.AbsolutePosition, root.AbsoluteSize / k
+		local x, y = (rp.X - rr.X) / k, (rp.Y - rr.Y) / k
+		local rh = rsz.Y / k
+		local tw = math.min(NOTE_W, math.max(120, rws.X - 16))
+		local nx = math.clamp(x + 14, 8, math.max(8, rws.X - tw - 8))
+		local below = y + rh + 6
+		notePosX, notePosY, noteW, noteH = nx, below, tw, 0
+		noteLiftSign = -1
+		descNote.Size = UDim2.fromOffset(tw, 0)
+		applyNotePos()
+		-- AutomaticSize can settle over a couple of frames (wrapped text inside
+		-- the list layout), so follow the real height until it holds still and
+		-- flip the note above the row whenever it would pass the window's bottom
+		-- edge (or back below if it then fits).
+		if noteSettle then
+			noteSettle:Disconnect()
+			noteSettle = nil
+		end
+		local last, stable, frames = -1, 0, 0
+		noteSettle = RunService.Heartbeat:Connect(function()
+			frames += 1
+			if noteRow ~= row or not descNote.Visible or frames > 40 then
+				noteSettle:Disconnect()
+				noteSettle = nil
+				return
+			end
+			local ok, oh = pcall(function()
+				return descNote.AbsoluteSize.Y / math.max(0.01, rootScale.Scale)
+			end)
+			if not ok or type(oh) ~= "number" or oh <= 0 then
+				return
+			end
+			if math.abs(oh - last) < 0.25 then
+				stable += 1
+				if stable >= 2 then
+					noteSettle:Disconnect()
+					noteSettle = nil
+				end
+				return
+			end
+			stable = 0
+			last = oh
+			local top, sign = below, -1
+			if below + oh > rws.Y - 8 then
+				local above = y - 6 - oh
+				if above >= 8 then
+					top, sign = above, 1
+				end
+			end
+			notePosX, notePosY, noteW, noteH = nx, top, tw, oh
+			noteLiftSign = sign
+			applyNotePos()
+		end)
+	end
+
+	local function showDescNote(row: GuiObject, titleLbl: TextLabel, getDesc: () -> string)
+		if not (root.Visible and screen.Enabled) or not row.Parent then
+			return
+		end
+		local text = getDesc()
+		if row.AbsoluteSize.X <= 0 or row.AbsoluteSize.Y <= 0 or text == "" then
+			return
+		end
+		if noteRow == nil and noteAnim == nil then
+			-- fresh open: start fully transparent and a few px toward the row
+			noteAlpha = 1
+			noteLift = NOTE_LIFT
+		end
+		noteRow = row
+		noteTitle.Text = if titleLbl then titleLbl.Text else ""
+		noteText.Text = text
+		placeDescNote(row)
+		setNoteAlpha(noteAlpha)
+		descNote.Visible = true
+		noteShadow.Visible = true
+		applyNotePos()
+		runNoteAnim(false)
+	end
+
+	-- Any click or tap closes the note and keeps it quiet for the hovered row
+	-- until the pointer leaves, so opening a dropdown or pressing a control never
+	-- leaves the note over the popup.
+	table.insert(
+		APP.conns,
+		UserInputService.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				local cur = noteRow or noteWant
+				if cur then
+					noteMuted = cur
+					if noteRow then
+						hideDescNote()
+					end
+				end
+			end
+		end)
+	)
+	table.insert(
+		APP.conns,
+		root:GetPropertyChangedSignal("Visible"):Connect(function()
+			if not root.Visible then
+				hideDescNote()
+			end
+		end)
+	)
+
+	noteBind = function(row: GuiObject, hitRow: GuiButton, titleLbl: TextLabel, getDesc: () -> string)
+		hitRow.MouseEnter:Connect(function()
+			noteWant = row
+			local token = {}
+			noteToken = token
+			task.delay(0.32, function()
+				if noteToken ~= token or noteWant ~= row or noteMuted == row then
+					return
+				end
+				if not row.Parent then
+					return
+				end
+				showDescNote(row, titleLbl, getDesc)
+			end)
+		end)
+		hitRow.MouseLeave:Connect(function()
+			if noteWant == row then
+				noteWant = nil
+			end
+			noteMuted = nil
+			if noteRow == row then
+				hideDescNote()
+			end
+		end)
+		row.Destroying:Connect(function()
+			if noteRow == row or noteWant == row then
+				noteWant = nil
+				hideDescNote()
+			end
+		end)
+	end
+end
+
 local function rowBase(c, o, kind: string, api)
 	local name, desc = o.Name, o.Desc
 	local h = ROW_H[kind]
-	-- a row with no description reserved two lines of height and left a hole
-	if not desc and kind ~= "slider" then
-		h = 46
-	end
 	c.rows += 1
 	local row = new("Frame", {
 		Parent = c.body,
@@ -5265,14 +5585,9 @@ local function rowBase(c, o, kind: string, api)
 	})
 
 	local title = label(row, name, FS.row, T.ink, Enum.FontWeight.Medium, 7)
-	-- A slider's title always sits on the top line: the centred branch put it at
-	-- y22 with the track at y41, so a knob parked at the minimum (Max targets,
-	-- Min health, Health regen) was drawn straight over the text.
-	title.Position = UDim2.fromOffset(14, if kind == "slider" then 11 elseif desc then 9 else math.floor((h - 17) / 2))
-	local d = desc and label(row, desc, FS.desc, T.dim, Enum.FontWeight.Regular, 7)
-	if d then
-		d.Position = UDim2.fromOffset(16, 28)
-	end
+	-- Sliders keep their title on the top line beside the value chip; every
+	-- other row is one title line, vertically centred (Desc is not drawn here).
+	title.Position = UDim2.fromOffset(14, if kind == "slider" then 11 else math.floor((h - 17) / 2))
 
 	-- Shown while the value differs from its default. Inset and rounded so it
 	-- cannot collide with a corner.
@@ -5288,7 +5603,18 @@ local function rowBase(c, o, kind: string, api)
 	accentFill(marker, 90)
 	corner(marker, 1)
 
-	hoverTint(row, hit(row, 6), 1)
+	local hitRow = hit(row, 6)
+	hoverTint(row, hitRow, 1)
+	-- Rev 40: Desc is not drawn in the row; resting the pointer on the row opens
+	-- the description note with the full text. The getter reads the live value
+	-- so SetDesc keeps working. Leaving the row, any click, or hiding the window
+	-- closes it.
+	local descNow = desc or ""
+	if desc ~= nil then
+		noteBind(row, hitRow, title, function(): string
+			return descNow
+		end)
+	end
 	local entry = c.search and {
 		name = name,
 		lname = string.lower(name),
@@ -5308,8 +5634,8 @@ local function rowBase(c, o, kind: string, api)
 		end
 	end
 	function api:SetDesc(s: string)
-		assert(d, "Supra: SetDesc needs a row made with a Desc")
-		d.Text = s
+		assert(desc ~= nil, "Supra: SetDesc needs a row made with a Desc")
+		descNow = s
 		if entry then
 			entry.ldesc = string.lower(s)
 		end
@@ -5568,15 +5894,12 @@ local function rowBase(c, o, kind: string, api)
 	end
 
 	rowLife(c, row, entry, api, rs)
-	return row, title, d, marker, rs
+	return row, title, marker, rs
 end
 
--- Title and description stop px short of the row's right edge.
-local function reserve(title: TextLabel, desc: TextLabel?, px: number)
+-- Title stops px short of the row's right edge.
+local function reserve(title: TextLabel, px: number)
 	title.Size = UDim2.new(1, -px, 0, 17)
-	if desc then
-		desc.Size = UDim2.new(1, -(px + 6), 0, 18)
-	end
 end
 
 ------------------------------------------------------------------ card build --
@@ -6042,8 +6365,8 @@ local DOCK: any = {
 	h = H,
 	sideAt = nil, -- where a floating strip sits, in root's offsets
 	tabsAt = nil,
-	-- Lock layout is APP.locked, which makeDraggable reads too: the dots, seam
-	-- and resize handles hide and nothing moves
+	-- Lock layout is APP.locked: the strip dots and the seam hide and the
+	-- sidebar/tab strips stay docked; the window still moves and resizes
 	changed = function() end, -- saves the settings, once they exist
 	hooks = {}, -- run at the end of every layout, for the drag handles
 	grids = {}, -- every tab's card columns, which stack on a narrow page
@@ -6562,9 +6885,9 @@ do
 	end
 
 	-- the grip's corner, which a bar at the bottom and a right sidebar's
-	-- player card keep clear of; Lock layout hides the grip
+	-- player card keep clear of; the resize grip stays while locked
 	local function gripRoom(): number
-		return if APP.locked then 0 else GRIP
+		return GRIP
 	end
 	-- the room the dots take: before the bar's tile, under a slim sidebar's,
 	-- and at the end of the tab tray (18 and a 2 px gap)
@@ -7233,7 +7556,6 @@ do
 		handle(hit(grip, 41), Vector2.new(1, 1), function(on)
 			Icons.recolour(arrow, if on then T.ink else T.faint)
 		end)
-		local handles: { GuiObject } = { grip }
 		for _, d in ipairs({ Vector2.new(-1, 0), Vector2.new(1, 0), Vector2.new(0, -1), Vector2.new(0, 1) }) do
 			local tall = d.X ~= 0 -- the left or right edge
 			-- 6 px just outside the window, short of its rounded corners, so it
@@ -7255,13 +7577,7 @@ do
 			handle(b, d, function(on)
 				line.Visible = on
 			end)
-			table.insert(handles, b)
 		end
-		table.insert(DOCK.hooks, function()
-			for _, h in ipairs(handles) do
-				h.Visible = not APP.locked
-			end
-		end)
 	end)()
 
 	-- Moving a strip by its dots (the Grip pick). Past a 6 px move the strip
@@ -7691,9 +8007,10 @@ do
 	end)()
 
 	;(function()
-		-- Lock layout: nothing moves or resizes, values stay editable. The
-		-- padlock sits between the moon and the gear; the Lock layout switch in
-		-- Settings wires its click, so the two stay in step.
+		-- Lock layout: the sidebar and tab strips stay docked where they are and
+		-- cannot be moved or resized; the window still drags and resizes and
+		-- values stay editable. The padlock sits between the moon and the gear;
+		-- the Lock layout switch in Settings wires its click, so the two stay in step.
 		local pad = iconButton(76, "unlock", 6)
 		DOCK.pad = pad
 		local shut = Icons.draw(pad, "lock", T.a2, nil, 4, 4, 7, IC.bar)
@@ -8126,9 +8443,9 @@ end
 -- The key is its own element, el.Bind, under the flag "<flag>.Bind".
 function Card:Toggle(o)
 	local el = newElement(flagFor(self, o), o.Default == true, o.Callback)
-	local row, title, desc, marker, rs = rowBase(self, o, "toggle", el)
+	local row, title, marker, rs = rowBase(self, o, "toggle", el)
 	el.marker = marker
-	reserve(title, desc, if o.Bind ~= nil then 176 else 118)
+	reserve(title, if o.Bind ~= nil then 176 else 118)
 	local lit = el.Value
 	onAccent(function()
 		title.TextColor3 = if lit then accentInk() else T.ink
@@ -8190,9 +8507,9 @@ function Card:Slider(o)
 	assert(type(step) == "number" and step > 0, "Supra: Slider Step must be above 0")
 	local unit = o.Unit or ""
 	local el = newElement(flag, snapValue(o.Default or min, min, max, step), o.Callback)
-	local row, title, desc, marker, rs = rowBase(self, o, "slider", el)
+	local row, title, marker, rs = rowBase(self, o, "slider", el)
 	el.marker = marker
-	reserve(title, desc, 118)
+	reserve(title, 118)
 	local chip, chipText = valueChip(row, sliderText(el.Value, step, unit), 54, 8)
 	rs.anchorLock(chip, 75, 19) -- left of the value chip, level with it
 	local set = makeSlider(row, el.Value, min, max, step, function(v)
@@ -8246,11 +8563,11 @@ function Card:Dropdown(o)
 	assert(default ~= nil, ("Supra: Default of %s is not one of its Options"):format(flag))
 
 	local el = newElement(flag, default, o.Callback)
-	local row, title, desc, marker, rs = rowBase(self, o, "dropdown", el)
+	local row, title, marker, rs = rowBase(self, o, "dropdown", el)
 	el.marker = marker
 	-- 128 wide, not 96: a multi-select shows "Head, Torso", and the single
 	-- options already had "Nearest player" truncating at 96
-	reserve(title, desc, 150)
+	reserve(title, 150)
 	local box = new("Frame", {
 		Parent = row,
 		AnchorPoint = Vector2.new(1, 0.5),
@@ -8352,9 +8669,9 @@ function Card:Colour(o)
 			cb(c, alphaEl.Value)
 		end
 		else cb)
-	local row, title, desc, marker, rs = rowBase(self, o, "colour", el)
+	local row, title, marker, rs = rowBase(self, o, "colour", el)
 	el.marker = marker
-	reserve(title, desc, 118)
+	reserve(title, 118)
 	local sw = new("Frame", {
 		Parent = row,
 		AnchorPoint = Vector2.new(1, 0.5),
@@ -8419,9 +8736,9 @@ function Card:Keybind(o)
 	local default = if o.Default == nil then false else o.Default
 	assert(default == false or validKey(default), ("Supra: %q is not a key name"):format(tostring(default)))
 	local el = newElement(flag, default, o.Changed) -- Callback is the action
-	local row, title, desc, marker, rs = rowBase(self, o, "keybind", el)
+	local row, title, marker, rs = rowBase(self, o, "keybind", el)
 	el.marker = marker
-	reserve(title, desc, 118)
+	reserve(title, 118)
 	local action = o.Callback
 	local bind: Bind = {
 		key = default or nil,
@@ -8459,8 +8776,8 @@ function Card:Button(o)
 	assert(o.Icon == nil or Icons.exists(o.Icon), ("Supra: unknown icon %q"):format(tostring(o.Icon)))
 	local text = o.Text or "Run"
 	local api = {}
-	local row, title, desc, _, rs = rowBase(self, o, "button", api)
-	reserve(title, desc, 130)
+	local row, title, _, rs = rowBase(self, o, "button", api)
+	reserve(title, 130)
 	local box = new("Frame", {
 		Parent = row,
 		Name = "Button",
@@ -8642,9 +8959,9 @@ function Card:Textbox(o)
 		"Supra: Textbox Default must be a " .. (if numeric then "number" else "string")
 	)
 	local el = newElement(flag, default, o.Callback)
-	local row, title, desc, marker, rs = rowBase(self, o, "textbox", el)
+	local row, title, marker, rs = rowBase(self, o, "textbox", el)
 	el.marker = marker
-	reserve(title, desc, 186)
+	reserve(title, 186)
 	local field = new("Frame", {
 		Parent = row,
 		Name = "Field",
@@ -8746,11 +9063,8 @@ end
 function Card:Label(o)
 	assert(type(o) == "table" and type(o.Name) == "string", "Supra: elements need a Name")
 	local api = {}
-	local row, title, desc, _, rs = rowBase(self, o, "label", api)
+	local row, title, _, rs = rowBase(self, o, "label", api)
 	title.Size = UDim2.new(0.55, -14, 0, 17)
-	if desc then
-		desc.Size = UDim2.new(0.55, -20, 0, 18)
-	end
 	local value = label(row, tostring(o.Text or ""), FS.desc, T.dim, Enum.FontWeight.Medium, 7)
 	value.Name = "Value"
 	value.AnchorPoint = Vector2.new(1, 0.5)
@@ -9966,7 +10280,7 @@ local function buildSettingsContent()
 	})
 	local lockSwitch = interfaceCard:Toggle({
 		Name = "Lock layout",
-		Desc = "Nothing moves or resizes; the padlock flips it too",
+		Desc = "Holds the sidebar and tab strips where they are; the window still moves and resizes",
 		Flag = "Supra.LockLayout",
 		Callback = function(on)
 			DOCK.lock(on)

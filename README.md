@@ -64,7 +64,7 @@ Every row takes these:
 | Option | Meaning |
 |---|---|
 | `Name` | Row title (required). |
-| `Desc` | Optional description line under the name. |
+| `Desc` | Optional description. Rows show only their title; resting the pointer on a row for about 0.3 s opens a note card with the full description (it flips above the row near the window bottom). `SetDesc(text)` updates what the next open shows. |
 | `Flag` | Key in `Supra.Flags` that stores the value. Defaults to `<card path>.<Name>`; must be unique in the window. Rows without a value (Button) have none. |
 | `Default` | Starting value (each element lists its own default). |
 | `Callback` | `function(value)` called in its own thread after every change. |
