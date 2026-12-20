@@ -1,6 +1,6 @@
 # Supra UI
 
-A single-file Roblox UI library: windows, pages, tabs, cards and rows, search, toasts, dialogs, a colour picker, keybinds, a keybind list, flag configs, ten theme families with dark and light twins, an outside-window Activity HUD, premium row locks, and a bundled Lucide icon renderer with custom font loading.
+A single-file Roblox UI library: windows, pages, tabs, cards and rows, search, toasts, dialogs, a colour picker, keybinds, a keybind list, flag configs, ten theme families with dark and light twins, an outside-window Activity HUD, premium row locks, mobile auto-fit with a tap/drag reopen pill and touch-friendly controls, and a bundled Lucide icon renderer with custom font loading.
 
 ## Load
 
@@ -57,6 +57,8 @@ The window opens when built. The menu key defaults to `RightShift` (changeable i
 
 The sidebar search finds cards and rows by name and description; disabled and locked rows stay searchable. The window drags by its title bar, resizes from its edges (a resize grip sits in the bottom-right corner) and may be dragged partly off screen while keeping enough of its top edge visible to grab it back. The gear icon opens Settings: theme family and light mode, accent, docking and lock layout, UI scale, window transparency, window blur, menu key, keybind list, and saving, loading and autoloading flag configs.
 
+On phones and tablets the window fits itself to the viewport and recentres when the screen changes size or rotates. While the window is closed, a draggable Supra pill sits at the top centre: tap it to reopen the window, drag it to move it. Rows, sliders, chips, toggles, resize edges and the sidebar seam use larger invisible touch targets. See Mobile support below.
+
 ## Shared row options
 
 Every row takes these:
@@ -64,7 +66,7 @@ Every row takes these:
 | Option | Meaning |
 |---|---|
 | `Name` | Row title (required). |
-| `Desc` | Optional description. Rows show only their title; resting the pointer on a row for about 0.3 s opens a note card with the full description (it flips above the row near the window bottom). `SetDesc(text)` updates what the next open shows. |
+| `Desc` | Optional description. Rows show only their title; resting the pointer on a row for about 0.3 s opens a note card with the full description (it flips above the row near the window bottom). On mobile, tapping a row's free area pins the note and the next tap closes it. `SetDesc(text)` updates what the next open shows. |
 | `Flag` | Key in `Supra.Flags` that stores the value. Defaults to `<card path>.<Name>`; must be unique in the window. Rows without a value (Button) have none. |
 | `Default` | Starting value (each element lists its own default). |
 | `Callback` | `function(value)` called in its own thread after every change. |
@@ -330,6 +332,18 @@ Pick a family with the `Theme` option on `Window` or in Settings; the moon butto
 ## Icons and fonts
 
 `Icon` accepts a built-in glyph name (Lucide aliases rendered by the library itself). Examples: `crosshair`, `target`, `shield`, `star`, `zap`, `eye`, `palette`, `sliders`, `settings`, `lock`, `users`, `person`, `pickaxe`, `compass`, `flame`, `heart`, `timer`, `chat`, `globe`, `layers`, `scan`, `sparkles`, `rocket`, `box`, `move`, `wind`, `play`, `stop`, `bell`, `flag`, `gem`, `coins`, `gauge`, `wifi`. An unknown name raises an error. `Window{ Font = ... }` accepts a font family name or content id.
+
+## Mobile support
+
+Phones and tablets are detected automatically (Android / iOS; Studio's device emulator through touch-only input). Desktop, including Windows touchscreens, keeps the standard layout and 75-150% UI scale.
+
+- **Auto-fit and rotation** - the window scales to fit the screen with a small margin and centres itself when the window opens or the viewport changes size, while the UI scale is untouched (it can fit down to 30% on mobile). Dragging the UI scale slider switches to a manual scale for that session; a saved scale from another screen is clamped to fit.
+- **Reopen pill** - a `104x44` "S Supra" pill appears at the top centre whenever the window is hidden. Tap toggles the window; dragging past 8 px moves it, kept on screen. It sits in the Roblox topbar band using the GUI inset.
+- **Touch targets** - toggles, sliders, keybind chips, topbar icons and swatch, HUD toggles, the sidebar seam, window resize edges and corner grip all take larger invisible touch areas without changing their look.
+- **One finger per drag** - every window drag, slider, colour picker, HUD drag, dock strip, seam resize and window resize follows only the touch that started it; a second finger cannot move or end it. A touch tap also springs buttons and controls like a mouse click.
+- **Dropdowns and popups** - dropdown menus centre under their box and stay inside the window on mobile; searchable dropdowns no longer open the on-screen keyboard until you tap the search field. Tapping outside a colour picker, dropdown or search result closes it.
+- **Keybinds** - tapping a keybind chip does nothing on mobile (no keyboard capture starts). Turn on Settings -> Interface -> Keybind list to show a draggable quick-toggle panel over the window: it lists every bound toggle whether on or off, and tapping a row toggles it. The panel hides while the window is closed.
+- **Row descriptions** - tap a row's free area (not its control) to pin its `Desc` note; tap anywhere to close it.
 
 ## Notes
 

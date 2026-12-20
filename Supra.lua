@@ -1373,11 +1373,22 @@ do
 			tw:Play()
 			return tw
 		end
-		button.MouseButton1Down:Connect(function()
+		local function down()
+			if held then
+				return
+			end
 			held = true
 			token += 1
 			rest = rest or target.Position
 			go(0.95, MOTION.down)
+		end
+		button.MouseButton1Down:Connect(down)
+		-- Touch taps get the same press spring; MouseButton1Down is not
+		-- reliable for touch across executors (see Reptillian's mobile bridge).
+		button.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.Touch then
+				down()
+			end
 		end)
 		local function release()
 			if not held then
@@ -1393,6 +1404,11 @@ do
 			end)
 		end
 		button.MouseButton1Up:Connect(release)
+		button.InputEnded:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.Touch then
+				release()
+			end
+		end)
 		button.MouseLeave:Connect(release)
 		return u
 	end
@@ -1526,6 +1542,53 @@ end
 local APP = { conns = {} }
 local Library = { Flags = {}, _internal = APP }
 _G.__Supra = Library
+
+-- Device class (rev 41). Phones and tablets come from GetPlatform (Android or
+-- iOS), so an Android with a Bluetooth keyboard still counts as mobile and a
+-- Windows touchscreen does not; Studio's device emulator is detected through
+-- its touch-only input, and a failed GetPlatform falls back to touch-only.
+do
+	local mobile = false
+	local ok, platform = pcall(function()
+		return UserInputService:GetPlatform()
+	end)
+	if RunService:IsStudio() then
+		mobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+	elseif ok and platform ~= nil then
+		mobile = platform == Enum.Platform.Android or platform == Enum.Platform.IOS
+	else
+		mobile = UserInputService.TouchEnabled and not (UserInputService.MouseEnabled or UserInputService.KeyboardEnabled)
+	end
+	APP.mobile = mobile
+end
+
+-- Pointer ownership (rev 41): mouse drags start on MouseButton1 and move on
+-- MouseMovement; a touch drag starts and keeps arriving as the same
+-- InputObject, and only that touch may move or end the drag. Without this a
+-- second finger can drive a window or slider drag, or stop it early.
+do
+	local MB1 = Enum.UserInputType.MouseButton1
+	local MOVE = Enum.UserInputType.MouseMovement
+	local TOUCH = Enum.UserInputType.Touch
+	function APP.pointerMove(origin: InputObject?, input: InputObject): boolean
+		if not origin then
+			return false
+		end
+		if origin.UserInputType == TOUCH then
+			return input == origin
+		end
+		return input.UserInputType == MOVE
+	end
+	function APP.pointerEnd(origin: InputObject?, input: InputObject): boolean
+		if not origin then
+			return false
+		end
+		if origin.UserInputType == TOUCH then
+			return input == origin
+		end
+		return input.UserInputType == MB1
+	end
+end
 
 local screen = new("ScreenGui", {
 	Name = "SupraUI",
@@ -1704,12 +1767,16 @@ table.insert(APP.conns, root:GetPropertyChangedSignal("AbsoluteSize"):Connect(ke
 -- the settings panel, the HUD and the keybind list still drag while it is on.
 local function makeDraggable(handle: GuiButton, target: GuiObject?, dropped: (() -> ())?)
 	local frame = target or root
-	local dragging, startMouse, startPos, startWant
+	local active: InputObject? = nil
+	local startMouse, startPos, startWant
 	table.insert(
 		APP.conns,
 		handle.InputBegan:Connect(function(input)
+			if active then
+				return
+			end
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-				dragging = true
+				active = input
 				startMouse = input.Position
 				startPos = frame.Position
 				-- keepOnScreen's own rule: a Position it did not set was put there
@@ -1723,38 +1790,34 @@ local function makeDraggable(handle: GuiButton, target: GuiObject?, dropped: (()
 	table.insert(
 		APP.conns,
 		UserInputService.InputChanged:Connect(function(input)
-			if not dragging then
+			if not active or not APP.pointerMove(active, input) then
 				return
 			end
-			if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-				-- a window inside root moves in root's scaled offsets
-				local k = if frame.Parent == root then rootScale.Scale else 1
-				local d = (input.Position - startMouse) / k
-				frame.Position = UDim2.fromOffset(startPos.X.Offset + math.floor(d.X + 0.5), startPos.Y.Offset + math.floor(d.Y + 0.5))
-				keepOnScreen()
-			end
+			-- a window inside root moves in root's scaled offsets
+			local k = if frame.Parent == root then rootScale.Scale else 1
+			local d = (input.Position - startMouse) / k
+			frame.Position = UDim2.fromOffset(startPos.X.Offset + math.floor(d.X + 0.5), startPos.Y.Offset + math.floor(d.Y + 0.5))
+			keepOnScreen()
 		end)
 	)
 	table.insert(
 		APP.conns,
 		UserInputService.InputEnded:Connect(function(input)
-			if not dragging then
+			if not active or not APP.pointerEnd(active, input) then
 				return
 			end
-			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-				dragging = false
-				-- the drop spot as shown, edge clamp included, is the one to come back
-				-- to, on each axis the drag moved. An axis it left alone keeps the spot
-				-- it had: a click on the top bar to close a dropdown, or a sideways
-				-- drag of a list that rows have pushed up, must not pin it there.
-				local p = frame.Position
-				SPOT.want[frame] = Vector2.new(
-					if p.X.Offset ~= startPos.X.Offset then p.X.Offset else startWant.X,
-					if p.Y.Offset ~= startPos.Y.Offset then p.Y.Offset else startWant.Y
-				)
-				if dropped then
-					dropped()
-				end
+			active = nil
+			-- the drop spot as shown, edge clamp included, is the one to come back
+			-- to, on each axis the drag moved. An axis it left alone keeps the spot
+			-- it had: a click on the top bar to close a dropdown, or a sideways
+			-- drag of a list that rows have pushed up, must not pin it there.
+			local p = frame.Position
+			SPOT.want[frame] = Vector2.new(
+				if p.X.Offset ~= startPos.X.Offset then p.X.Offset else startWant.X,
+				if p.Y.Offset ~= startPos.Y.Offset then p.Y.Offset else startWant.Y
+			)
+			if dropped then
+				dropped()
 			end
 		end)
 	)
@@ -2017,6 +2080,10 @@ local swatch = new("Frame", {
 accentFill(swatch, 12)
 corner(swatch, 6)
 local swatchHit = hit(swatch, 8)
+if APP.mobile then
+	swatchHit.Position = UDim2.fromOffset(0, -7)
+	swatchHit.Size = UDim2.new(1, 0, 0, 36)
+end
 MOTION.press(swatch, swatchHit)
 
 local function iconButton(x: number, glyph: string, z: number, onClick: (() -> ())?)
@@ -2033,6 +2100,11 @@ local function iconButton(x: number, glyph: string, z: number, onClick: (() -> (
 	corner(b, 6)
 	Icons.draw(b, glyph, T.dim, T.well, 4, 4, z + 1, IC.bar)
 	local btn = hit(b, z + 3)
+	if APP.mobile then
+		-- taller touch target inside the same 26 px cluster slot
+		btn.Position = UDim2.fromOffset(0, -6)
+		btn.Size = UDim2.new(1, 0, 0, 38)
+	end
 	MOTION.press(b, btn)
 	-- These sat on a transparent background and read as loose glyphs rather than
 	-- buttons. Otterhook never does this: every control it has is a filled,
@@ -2108,7 +2180,7 @@ crumbSep.Text = utf8.char(0x203A)
 -- inset-inclusive and reads 58px lower here. Everything below uses the former.
 local function dragArea(area: GuiObject, z: number, onMove: (number, number) -> ())
 	local button = hit(area, z)
-	local dragging = false
+	local active: InputObject? = nil
 	local function apply(pos: Vector3)
 		local a, s = area.AbsolutePosition, area.AbsoluteSize
 		onMove(
@@ -2117,21 +2189,18 @@ local function dragArea(area: GuiObject, z: number, onMove: (number, number) -> 
 		)
 	end
 	button.InputBegan:Connect(function(input)
+		if active then
+			return
+		end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
+			active = input
 			apply(input.Position)
 		end
 	end)
 	table.insert(
 		APP.conns,
 		UserInputService.InputChanged:Connect(function(input)
-			if
-				dragging
-				and (
-					input.UserInputType == Enum.UserInputType.MouseMovement
-					or input.UserInputType == Enum.UserInputType.Touch
-				)
-			then
+			if active and APP.pointerMove(active, input) then
 				apply(input.Position)
 			end
 		end)
@@ -2139,8 +2208,8 @@ local function dragArea(area: GuiObject, z: number, onMove: (number, number) -> 
 	table.insert(
 		APP.conns,
 		UserInputService.InputEnded:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-				dragging = false
+			if active and APP.pointerEnd(active, input) then
+				active = nil
 			end
 		end)
 	)
@@ -2561,7 +2630,10 @@ end
 table.insert(
 	APP.conns,
 	UserInputService.InputBegan:Connect(function(input)
-		if not picker.Visible or input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+		if
+			not picker.Visible
+			or (input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch)
+		then
 			return
 		end
 		if not inside(picker, input.Position) and not (pickOwner and inside(pickOwner, input.Position)) then
@@ -2986,9 +3058,16 @@ local function openDropdown(dd: Dropdown, keep: boolean?)
 	if up then
 		y = a.Y - 6 - h -- no room below: open upwards
 	end
+	local x = math.floor(a.X + s.X - MENU_W)
+	if APP.mobile then
+		-- Centre under the box and keep the menu inside the window, as
+		-- WindUI's mobile dropdown does; PC keeps its right-aligned menu.
+		x = math.clamp(math.floor(a.X + (s.X - MENU_W) / 2), 8, math.max(8, math.floor(rs.X - MENU_W - 8)))
+		y = math.clamp(math.floor(y), 8, math.max(8, math.floor(rs.Y - h - 8)))
+	end
 	TweenService:Create(dd.chev, MOTION.enter, { Rotation = 180 }):Play()
 	ddCurrent = dd
-	MOTION.unfold(ddMenu, math.floor(a.X + s.X - MENU_W), math.floor(y), MENU_W, menuH, up)
+	MOTION.unfold(ddMenu, x, math.floor(y), MENU_W, menuH, up)
 	if not keep then
 		local rows = {}
 		for _, it in ipairs(ddItems) do
@@ -2998,8 +3077,8 @@ local function openDropdown(dd: Dropdown, keep: boolean?)
 	end
 	if keep then
 		ddList.CanvasPosition = scroll
-	elseif searchable then
-		ddQuery:CaptureFocus() -- open, then just type
+	elseif searchable and not APP.mobile then
+		ddQuery:CaptureFocus() -- open, then just type; mobile raises its keyboard only on tap
 	end
 end
 
@@ -3008,7 +3087,10 @@ end
 table.insert(
 	APP.conns,
 	UserInputService.InputBegan:Connect(function(input)
-		if not ddCurrent or input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+		if
+			not ddCurrent
+			or (input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch)
+		then
 			return
 		end
 		if not inside(ddMenu, input.Position) and not inside(ddCurrent.box, input.Position) then
@@ -3134,7 +3216,21 @@ local function makeToggle(parent: GuiObject, state: boolean, onChange: (boolean)
 		onChange(on)
 		paint(on, true)
 	end
-	hit(holder, 10, "Hit").MouseButton1Click:Connect(function()
+	local toggleHit = if APP.mobile then
+		new("TextButton", {
+			Parent = holder,
+			Name = "Hit",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(50, 44),
+			BackgroundTransparency = 1,
+			Text = "",
+			AutoButtonColor = false,
+			ZIndex = 10,
+		})
+	else
+		hit(holder, 10, "Hit")
+	toggleHit.MouseButton1Click:Connect(function()
 		set(not state)
 	end)
 	return holder, set, function(): boolean
@@ -3350,10 +3446,28 @@ local function makeBindChip(row: GuiObject, bind: Bind, right: number, onChange:
 		end
 	end
 
-	local b = hit(chip, 10)
+	local b
+	if APP.mobile then
+		b = new("TextButton", {
+			Parent = chip,
+			Name = "Hit",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.new(1, 8, 0, 40),
+			BackgroundTransparency = 1,
+			Text = "",
+			AutoButtonColor = false,
+			ZIndex = 10,
+		})
+	else
+		b = hit(chip, 10)
+	end
 	hoverTint(chip, b, 0)
 	MOTION.press(chip, b)
 	b.MouseButton1Click:Connect(function()
+		if APP.mobile then
+			return -- key capture needs a keyboard; mobile uses the Keybind list quick toggles
+		end
 		if capture then
 			local own = capture.bind == bind
 			capture.finish(capture.bind.key)
@@ -3444,21 +3558,42 @@ local function makeSlider(parent: GuiObject, value: number, min: number, max: nu
 		set(min + (max - min) * alpha)
 	end
 
-	local sliding = false
-	local button = hit(track, 10)
+	local active: InputObject? = nil
+	local button
+	if APP.mobile then
+		-- 28 px tall invisible grab strip around the 6 px track, kept inside
+		-- the 62 px slider row so it cannot steal a neighbouring row's taps.
+		button = new("TextButton", {
+			Parent = track,
+			Name = "Hit",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, -1),
+			Size = UDim2.new(1, 16, 0, 28),
+			BackgroundTransparency = 1,
+			Text = "",
+			AutoButtonColor = false,
+			ZIndex = 10,
+		})
+	else
+		button = hit(track, 10)
+	end
 	button.InputBegan:Connect(function(input)
+		if active then
+			return
+		end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			sliding = true
+			active = input
+			-- the pointer X while a slider is held: the UI scale callback pivots
+			-- about it on touch too, where IsMouseButtonPressed is always false
+			APP.sliderDragX = input.Position.X
 			setFromX(input.Position.X)
 		end
 	end)
 	table.insert(
 		APP.conns,
 		UserInputService.InputChanged:Connect(function(input)
-			if
-				sliding
-				and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch)
-			then
+			if active and APP.pointerMove(active, input) then
+				APP.sliderDragX = input.Position.X
 				setFromX(input.Position.X)
 			end
 		end)
@@ -3466,8 +3601,9 @@ local function makeSlider(parent: GuiObject, value: number, min: number, max: nu
 	table.insert(
 		APP.conns,
 		UserInputService.InputEnded:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-				sliding = false
+			if active and APP.pointerEnd(active, input) then
+				active = nil
+				APP.sliderDragX = nil
 			end
 		end)
 	)
@@ -3518,7 +3654,7 @@ do
 		Size = UDim2.fromOffset(WIDTH, HEAD),
 		BackgroundColor3 = T.card,
 		BorderSizePixel = 0,
-		ZIndex = 0, -- under the window where the two overlap
+		ZIndex = if APP.mobile then 30 else 0, -- PC: under the window; mobile: a tappable quick-toggle sheet over it
 	}))
 	corner(panel, R)
 	stroke(panel, T.line, 1, 0)
@@ -3545,6 +3681,11 @@ do
 	})
 	new("UIListLayout", { Parent = list, SortOrder = Enum.SortOrder.LayoutOrder })
 	local handle = hit(panel, 3)
+	if APP.mobile then
+		-- drag by the header only, so the quick-toggle rows below take taps
+		handle.Size = UDim2.new(1, 0, 0, HEAD)
+		handle.Position = UDim2.fromOffset(0, 0)
+	end
 	makeDraggable(handle, panel, function()
 		if KEYLIST.dropped then
 			KEYLIST.dropped()
@@ -3559,17 +3700,24 @@ do
 	local function refresh()
 		local n = 0
 		for _, e in ipairs(entries) do
-			local show = e.el.Value == true and e.el.Bind.Value ~= false
+			local bound = e.el.Bind.Value ~= false
+			-- Mobile lists every bound toggle whether on or off: the rows are
+			-- tappable quick toggles in place of the missing keyboard.
+			local show = if APP.mobile then bound else (e.el.Value == true and bound)
 			e.row.Visible = show
 			if show then
 				n += 1
-				e.name.TextColor3 = accentInk()
+				e.name.TextColor3 = if e.el.Value == true or not APP.mobile then accentInk() else T.dim
 				e.key.Text = keyLabel(e.el.Bind.Value)
 			end
 		end
 		rule.Visible = n > 0
 		panel.Size = UDim2.fromOffset(WIDTH, if n > 0 then HEAD + PAD * 2 + n * ROW else HEAD)
-		panel.Visible = on and (n > 0 or root.Visible)
+		if APP.mobile then
+			panel.Visible = on and root.Visible and n > 0
+		else
+			panel.Visible = on and (n > 0 or root.Visible)
+		end
 		-- it moves only while the menu is open; otherwise clicks on it reach the
 		-- game, as they would without it
 		handle.Visible = root.Visible
@@ -3618,6 +3766,23 @@ do
 		})
 		new("UIPadding", { Parent = key, PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7) })
 		table.insert(entries, { el = el, row = row, name = text, key = key })
+		if APP.mobile then
+			local rowHit = new("TextButton", {
+				Parent = row,
+				Name = "QuickHit",
+				BackgroundTransparency = 1,
+				Size = UDim2.fromScale(1, 1),
+				Text = "",
+				AutoButtonColor = false,
+				ZIndex = 5,
+			})
+			rowHit.Activated:Connect(function()
+				if el.Locked == true or el.Disabled == true then
+					return
+				end
+				pcall(el.Set, el, not (el.Value == true))
+			end)
+		end
 		el:OnChanged(refresh)
 		el.Bind:OnChanged(refresh)
 		refresh()
@@ -3935,16 +4100,22 @@ do
 	pillChev.Position = UDim2.new(1, -10, 0.5, 0)
 	pillChev.Rotation = 180
 	local pillHit = hit(pill, 6, "PillHit")
-	local pillPress: Vector3? = nil
+	local pillPress: InputObject? = nil
+	local pillStart: Vector3? = nil
 	table.insert(APP.conns, pillHit.InputBegan:Connect(function(input)
+		if pillPress then
+			return
+		end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			pillPress = input.Position
+			pillPress = input
+			pillStart = input.Position
 		end
 	end))
 	table.insert(APP.conns, UserInputService.InputEnded:Connect(function(input)
-		if pillPress and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
-			local moved = (input.Position - pillPress).Magnitude
+		if pillPress and pillStart and APP.pointerEnd(pillPress, input) then
+			local moved = (input.Position - pillStart).Magnitude
 			pillPress = nil
+			pillStart = nil
 			if moved < 6 and HUD.min then
 				HUD.setMin(false)
 			end
@@ -4612,7 +4783,20 @@ do
 					knob.BackgroundColor3 = if on then T.white else T.faint
 				end
 				local lastT = nil
-				local th = hit(tf, 9, "ToggleHit")
+				local th = if APP.mobile then
+					new("TextButton", {
+						Parent = tf,
+						Name = "ToggleHit",
+						AnchorPoint = Vector2.new(0.5, 0.5),
+						Position = UDim2.fromScale(0.5, 0.5),
+						Size = UDim2.fromOffset(44, 34),
+						BackgroundTransparency = 1,
+						Text = "",
+						AutoButtonColor = false,
+						ZIndex = 9,
+					})
+				else
+					hit(tf, 9, "ToggleHit")
 				th.Activated:Connect(function()
 					local on = not (resolve(sec.Toggle.Value, card) == true)
 					if sec.Toggle.OnChange then
@@ -5350,6 +5534,8 @@ do
 	local noteToken: any = nil
 	local noteRow: GuiObject? = nil -- row the note is showing for
 	local noteMuted: GuiObject? = nil -- row clicked while hovered: quiet until the pointer leaves
+	local noteClosedRow: GuiObject? = nil -- mobile: the row whose note this tap just dismissed
+	local noteClosedAt: number? = nil
 	local noteSettle: any = nil -- heartbeat connection following the note's height while it lays out
 	-- slide/fade state (runNoteAnim)
 	local noteAlpha = 1 -- 0 shown .. 1 gone, across every surface of the card
@@ -5521,6 +5707,7 @@ do
 				if cur then
 					noteMuted = cur
 					if noteRow then
+						noteClosedRow, noteClosedAt = cur, os.clock()
 						hideDescNote()
 					end
 				end
@@ -5560,6 +5747,24 @@ do
 				hideDescNote()
 			end
 		end)
+		if APP.mobile then
+			-- Touch has no hover: tapping a row's free area (not its control)
+			-- pins the note, and the next tap anywhere closes it.
+			hitRow.Activated:Connect(function()
+				if noteClosedRow == row and noteClosedAt and os.clock() - noteClosedAt < 0.4 then
+					noteClosedRow, noteClosedAt = nil, nil
+					return
+				end
+				noteClosedRow, noteClosedAt = nil, nil
+				if noteRow == row then
+					hideDescNote()
+					return
+				end
+				noteWant = nil
+				noteMuted = nil
+				showDescNote(row, titleLbl, getDesc)
+			end)
+		end
 		row.Destroying:Connect(function()
 			if noteRow == row or noteWant == row then
 				noteWant = nil
@@ -6589,7 +6794,7 @@ do
 		UserInputService.InputBegan:Connect(function(input)
 			if
 				results.Visible
-				and input.UserInputType == Enum.UserInputType.MouseButton1
+				and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch)
 				and not inside(results, input.Position)
 				and not inside(search, input.Position)
 			then
@@ -7224,7 +7429,7 @@ do
 	-- given floats beside the window, on the side it left. A tray torn off
 	-- stays where it was.
 	function DOCK.set(t: { [string]: any })
-		SIZE.dragging, SIZE.easing = false, false -- a resize still landing would undo this
+		SIZE.dragging, SIZE.easing, SIZE.origin = false, false, nil -- a resize still landing would undo this
 		local was, k = DOCK.side, rootScale.Scale
 		if t.tabs == "float" and DOCK.tabs ~= "float" and not t.tabsAt then
 			local p = (tray.AbsolutePosition - root.AbsolutePosition) / k
@@ -7470,7 +7675,7 @@ do
 			end)
 		)
 		local function press(input: InputObject, d: Vector2)
-			SIZE.dragging, dir = true, d
+			SIZE.dragging, SIZE.origin, dir = true, input, d
 			-- a press while the last drag still eases goes on from where it is
 			if not SIZE.easing then
 				SIZE.easing, from = true, now()
@@ -7482,10 +7687,7 @@ do
 		table.insert(
 			APP.conns,
 			UserInputService.InputChanged:Connect(function(input)
-				if
-					not SIZE.dragging
-					or not (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch)
-				then
+				if not SIZE.dragging or not APP.pointerMove(SIZE.origin, input) then
 					return
 				end
 				local k = rootScale.Scale
@@ -7507,11 +7709,8 @@ do
 		table.insert(
 			APP.conns,
 			UserInputService.InputEnded:Connect(function(input)
-				if
-					SIZE.dragging
-					and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch)
-				then
-					SIZE.dragging = false -- the ease runs out by itself
+				if SIZE.dragging and APP.pointerEnd(SIZE.origin, input) then
+					SIZE.dragging, SIZE.origin = false, nil -- the ease runs out by itself
 					for _, paint in ipairs(paints) do
 						paint()
 					end
@@ -7535,6 +7734,9 @@ do
 				paint()
 			end)
 			b.InputBegan:Connect(function(input)
+				if SIZE.origin then
+					return
+				end
 				if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 					active = b
 					press(input, d)
@@ -7553,23 +7755,50 @@ do
 			ZIndex = 40,
 		})
 		local arrow = Icons.draw(grip, "resize", T.faint, nil, 4, 4, 40, 14)
-		handle(hit(grip, 41), Vector2.new(1, 1), function(on)
+		local gripHit
+		if APP.mobile then
+			gripHit = new("TextButton", {
+				Parent = grip,
+				Name = "Hit",
+				AnchorPoint = Vector2.new(1, 1),
+				Position = UDim2.fromOffset(29, 29),
+				Size = UDim2.fromOffset(36, 36),
+				BackgroundTransparency = 1,
+				Text = "",
+				AutoButtonColor = false,
+				ZIndex = 41,
+			})
+		else
+			gripHit = hit(grip, 41)
+		end
+		handle(gripHit, Vector2.new(1, 1), function(on)
 			Icons.recolour(arrow, if on then T.ink else T.faint)
 		end)
 		for _, d in ipairs({ Vector2.new(-1, 0), Vector2.new(1, 0), Vector2.new(0, -1), Vector2.new(0, 1) }) do
 			local tall = d.X ~= 0 -- the left or right edge
-			-- 6 px just outside the window, short of its rounded corners, so it
-			-- covers nothing in it, the page's scroll bar included
+			-- Desktop: 6 px just outside the window, short of its rounded corners,
+			-- so it covers nothing in it. Mobile: 12 px straddling the edge (6 in,
+			-- 6 out) so the strip is hittable with a finger.
 			local b = hit(root, 3, "Edge")
+			local thick = if APP.mobile then 12 else 6
+			local half = if APP.mobile then thick / 2 else 0
+			local span = if APP.mobile then 36 else 28
 			b.AnchorPoint = Vector2.new(if d.X < 0 then 1 else 0, if d.Y < 0 then 1 else 0)
-			b.Position = if tall then UDim2.new(if d.X > 0 then 1 else 0, 0, 0, 14) else UDim2.new(0, 14, if d.Y > 0 then 1 else 0, 0)
-			b.Size = if tall then UDim2.new(0, 6, 1, -28) else UDim2.new(1, -28, 0, 6)
+			if tall then
+				b.Position = UDim2.new(if d.X > 0 then 1 else 0, if d.X > 0 then -half else half, 0, span / 2)
+				b.Size = UDim2.new(0, thick, 1, -span)
+			else
+				b.Position = UDim2.new(0, span / 2, if d.Y > 0 then 1 else 0, if d.Y > 0 then -half else half)
+				b.Size = UDim2.new(1, -span, 0, thick)
+			end
 			local line = new("Frame", {
 				Parent = b,
 				Visible = false,
 				BorderSizePixel = 0,
 				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = if tall then UDim2.fromScale(if d.X < 0 then 1 else 0, 0.5) else UDim2.fromScale(0.5, if d.Y < 0 then 1 else 0),
+				Position = if tall
+					then UDim2.fromScale(if APP.mobile then 0.5 elseif d.X < 0 then 1 else 0, 0.5)
+					else UDim2.fromScale(0.5, if APP.mobile then 0.5 elseif d.Y < 0 then 1 else 0),
 				Size = if tall then UDim2.new(0, 2, 1, 0) else UDim2.new(1, 0, 0, 2),
 				ZIndex = 3,
 			})
@@ -7619,10 +7848,11 @@ do
 			end)
 			b.InputBegan:Connect(function(input)
 				if
-					not APP.locked
+					not drag
+					and not APP.locked
 					and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch)
 				then
-					drag = { which = g[3], start = input.Position, on = false }
+					drag = { which = g[3], start = input.Position, on = false, input = input }
 				end
 			end)
 		end
@@ -7879,10 +8109,7 @@ do
 			APP.conns,
 			UserInputService.InputChanged:Connect(function(input)
 				local d = drag
-				if
-					not d
-					or not (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch)
-				then
+				if not d or not APP.pointerMove(d.input, input) then
 					return
 				end
 				if not d.on then
@@ -7898,7 +8125,7 @@ do
 			APP.conns,
 			UserInputService.InputEnded:Connect(function(input)
 				local d = drag
-				if d and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+				if d and APP.pointerEnd(d.input, input) then
 					drag = nil -- first, so an error below cannot leave a drag running
 					if d.on then
 						drop(d)
@@ -7928,8 +8155,9 @@ do
 		-- dragged under 99 it snaps to slim; otherwise it stays from 140 to 320,
 		-- and docked, to what leaves the content its least width. A floating
 		-- sidebar widens without taking from the content.
+		local SEAM_W = if APP.mobile then 14 else 6
 		local seam = hit(side, 9, "Seam")
-		seam.Size = UDim2.new(0, 6, 1, 0)
+		seam.Size = UDim2.new(0, SEAM_W, 1, 0)
 		local seamLine = new("Frame", {
 			Parent = seam,
 			Visible = false,
@@ -7940,7 +8168,7 @@ do
 			ZIndex = 9,
 		})
 		accentFill(seamLine, 90)
-		local seamFrom: { x: number, w: number }? = nil
+		local seamFrom: { x: number, w: number, input: InputObject }? = nil
 		local seamOver = false
 		local function seamPaint()
 			seamLine.Visible = seamOver or seamFrom ~= nil
@@ -7955,10 +8183,11 @@ do
 		end)
 		seam.InputBegan:Connect(function(input)
 			if
-				not APP.locked
+				not seamFrom
+				and not APP.locked
 				and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch)
 			then
-				seamFrom = { x = input.Position.X, w = DOCK.sideW }
+				seamFrom = { x = input.Position.X, w = DOCK.sideW, input = input }
 				seamPaint()
 			end
 		end)
@@ -7966,10 +8195,7 @@ do
 			APP.conns,
 			UserInputService.InputChanged:Connect(function(input)
 				local from = seamFrom
-				if
-					not from
-					or not (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch)
-				then
+				if not from or not APP.pointerMove(from.input, input) then
 					return
 				end
 				local dx = (input.Position.X - from.x) / rootScale.Scale
@@ -7991,7 +8217,7 @@ do
 			APP.conns,
 			UserInputService.InputEnded:Connect(function(input)
 				local from = seamFrom
-				if from and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+				if from and APP.pointerEnd(from.input, input) then
 					seamFrom = nil
 					seamPaint()
 					if DOCK.sideW ~= from.w then
@@ -8002,7 +8228,9 @@ do
 		)
 		table.insert(DOCK.hooks, function()
 			seam.Visible = not APP.locked and DOCK.side ~= "top" and DOCK.side ~= "bottom"
-			seam.Position = if DOCK.side == "right" then UDim2.new(0, -3, 0, 0) else UDim2.new(1, -3, 0, 0)
+			seam.Position = if DOCK.side == "right"
+				then UDim2.new(0, -(SEAM_W / 2), 0, 0)
+				else UDim2.new(1, -(SEAM_W / 2), 0, 0)
 		end)
 	end)()
 
@@ -9215,6 +9443,160 @@ function Library:Toggle(open: boolean?)
 	end)
 end
 
+-- Mobile reopen pill (rev 41). Phones have no menu key, so once the window is
+-- hidden there must be an on-screen way back. It appears only while the window
+-- is closed (and never over the standalone Loader), sits top-centre in the
+-- Roblox topbar band clear of CoreGui controls, toggles on a tap, and moves on
+-- a drag past an 8 px slop (VindUI / Reptillian / WindUI-Skibidi pattern).
+do
+	local BUTTON_W, BUTTON_H = 104, 44
+	local button = new("Frame", {
+		Parent = screen,
+		Name = "SupraMobileToggle",
+		Visible = false,
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 8),
+		Size = UDim2.fromOffset(BUTTON_W, BUTTON_H),
+		BackgroundColor3 = T.card,
+		BorderSizePixel = 0,
+		ZIndex = 60,
+	})
+	corner(button, -1)
+	local buttonStroke = stroke(button, T.line, 1, 0)
+	onAccent(function(_, a2)
+		buttonStroke.Color = T.line:Lerp(a2, 0.35)
+	end)
+	local tile = new("Frame", {
+		Parent = button,
+		Name = "Tile",
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 8, 0.5, 0),
+		Size = UDim2.fromOffset(28, 28),
+		BorderSizePixel = 0,
+		ZIndex = 61,
+	})
+	corner(tile, 8)
+	accentFill(tile, 12)
+	local okMark, mark = pcall(Icons.draw, tile, "supra-mark", T.white, nil, 4, 4, 62, 20)
+	if not okMark or not mark then
+		new("TextLabel", {
+			Parent = tile,
+			BackgroundTransparency = 1,
+			Size = UDim2.fromScale(1, 1),
+			FontFace = PF(Enum.FontWeight.Bold),
+			TextSize = 15,
+			TextColor3 = T.white,
+			Text = "S",
+			ZIndex = 62,
+		})
+	end
+	new("TextLabel", {
+		Parent = button,
+		Name = "Label",
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 42, 0.5, 0),
+		Size = UDim2.fromOffset(54, 20),
+		FontFace = PF(Enum.FontWeight.SemiBold),
+		TextSize = 15,
+		TextColor3 = T.ink,
+		Text = "Supra",
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 62,
+	})
+	local tap = hit(button, 63, "Hit")
+	local dragging: InputObject? = nil
+	local startMouse, startPos, moved = nil, nil, false
+	local function topBandY(): number
+		local okInset, inset = pcall(function()
+			return game:GetService("GuiService"):GetGuiInset()
+		end)
+		local top = if okInset and typeof(inset) == "Vector2" then inset.Y else 0
+		if top >= BUTTON_H then
+			return math.floor((top - BUTTON_H) / 2)
+		end
+		return 8
+	end
+	local function refreshButton()
+		local loaderOpen = screen:FindFirstChild("Loader") ~= nil
+		button.Visible = APP.mobile
+			and screen.Enabled
+			and not root.Visible
+			and not APP.shown
+			and not loaderOpen
+			and not Library.Unloaded
+	end
+	table.insert(APP.conns, tap.InputBegan:Connect(function(input)
+		if dragging then
+			return
+		end
+		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = input
+			startMouse = input.Position
+			-- local top-left in the ScreenGui, not AbsolutePosition: on this
+			-- client IgnoreGuiInset leaves AbsolutePosition 58 px above Position
+			startPos = button.AbsolutePosition - screen.AbsolutePosition
+			moved = false
+		end
+	end))
+	table.insert(APP.conns, UserInputService.InputChanged:Connect(function(input)
+		if not dragging or not APP.pointerMove(dragging, input) then
+			return
+		end
+		local d = input.Position - startMouse
+		if not moved and d.Magnitude > 8 then
+			moved = true
+		end
+		if not moved then
+			return
+		end
+		local s = screen.AbsoluteSize
+		local nx = math.clamp(startPos.X + d.X, 0, math.max(0, s.X - BUTTON_W))
+		local ny = math.clamp(startPos.Y + d.Y, 0, math.max(0, s.Y - BUTTON_H))
+		button.AnchorPoint = Vector2.zero
+		button.Position = UDim2.fromOffset(math.floor(nx + 0.5), math.floor(ny + 0.5))
+	end))
+	table.insert(APP.conns, UserInputService.InputEnded:Connect(function(input)
+		if not dragging or not APP.pointerEnd(dragging, input) then
+			return
+		end
+		local wasTap = not moved
+		dragging = nil
+		moved = false
+		if wasTap then
+			Library:Toggle()
+		end
+	end))
+	table.insert(APP.conns, root:GetPropertyChangedSignal("Visible"):Connect(refreshButton))
+	table.insert(APP.conns, screen:GetPropertyChangedSignal("Enabled"):Connect(refreshButton))
+	table.insert(APP.conns, screen.ChildAdded:Connect(function(c)
+		if c.Name == "Loader" then
+			refreshButton()
+		end
+	end))
+	table.insert(APP.conns, screen.ChildRemoved:Connect(function(c)
+		if c.Name == "Loader" then
+			refreshButton()
+		end
+	end))
+	table.insert(APP.conns, screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		if not button.Visible then
+			return
+		end
+		if button.Position.X.Scale == 0.5 and button.Position.Y.Scale == 0 then
+			button.Position = UDim2.new(0.5, 0, 0, topBandY())
+		else
+			local s = screen.AbsoluteSize
+			local p = button.AbsolutePosition - screen.AbsolutePosition
+			button.Position = UDim2.fromOffset(
+				math.clamp(math.floor(p.X + 0.5), 0, math.max(0, s.X - BUTTON_W)),
+				math.clamp(math.floor(p.Y + 0.5), 0, math.max(0, s.Y - BUTTON_H))
+			)
+		end
+	end))
+	refreshButton()
+end
+
 -- Blur (rev 29, fixed rev 34), Settings > Interface > Blur. Roblox draws no blur
 -- behind a GUI, so this is the acrylic trick Fluent/WindUI/Maclib use: Glass
 -- parts in front of the camera, over the window's screen rect, which a
@@ -9850,6 +10232,7 @@ local function buildSettingsContent()
 		and type(makefolder) == "function"
 		and type(listfiles) == "function"
 		and type(delfile) == "function"
+	local SCALE_MIN = if APP.mobile then 30 else 75
 
 	local function configPath(name: string): string
 		return CONFIG.folder .. "/configs/" .. name .. ".json"
@@ -10172,6 +10555,7 @@ local function buildSettingsContent()
 	-- a slider has no release event.
 	do
 		local rest = 0
+		local scaleSlider: any
 		-- root's UIScale pivots on root's top-left, so keeping its middle still
 		-- moves root by half of what it grows. MEASURED (rev 21a):
 		-- AbsolutePosition is 58 px off from root.Position's offsets here, the
@@ -10197,26 +10581,80 @@ local function buildSettingsContent()
 				end
 			end)
 		end
-		interfaceCard:Slider({
+		-- Mobile fit (rev 41): at startup and while the player has not touched
+		-- the UI scale, fit the whole window in the viewport with 8 px around
+		-- it and keep it centred (WindUI's AutoScale / Reptillian's
+		-- UpdateMobileScale). On rotation the camera resize fires
+		-- AbsoluteSize, so the window refits instead of overflowing.
+		local function fitMobile(force: boolean?)
+			if not APP.mobile then
+				return
+			end
+			local s = screen.AbsoluteSize
+			if s.X <= 0 or s.Y <= 0 then
+				return
+			end
+			local rw = math.max(1, root.Size.X.Offset)
+			local rh = math.max(1, root.Size.Y.Offset)
+			local fit = math.clamp(math.min((s.X - 16) / rw, (s.Y - 16) / rh), SCALE_MIN / 100, 1)
+			local pct = math.floor(fit * 100 + 0.5)
+			local curPct = math.floor(rootScale.Scale * 100 + 0.5)
+			if force or APP.autoFit ~= nil then
+				APP.autoFit = pct / 100
+				scaleTo(pct / 100, nil)
+				local w = root.Size.X.Offset * rootScale.Scale
+				local h = root.Size.Y.Offset * rootScale.Scale
+				root.Position = UDim2.fromOffset(
+					math.max(0, math.floor((s.X - w) / 2 + 0.5)),
+					math.max(0, math.floor((s.Y - h) / 2 + 0.5))
+				)
+				keepOnScreen()
+				if scaleSlider then
+					scaleSlider:Set(pct)
+				end
+			else
+				-- a scale the player chose: only clamp it if it no longer fits
+				local fits = math.max(SCALE_MIN, math.floor(math.min(s.X / rw, s.Y / rh) * 100))
+				if curPct > fits then
+					scaleTo(fits / 100, nil)
+					if scaleSlider then
+						scaleSlider:Set(fits)
+					end
+				end
+			end
+		end
+		APP.fitMobile = fitMobile
+		scaleSlider = interfaceCard:Slider({
 			Name = "UI scale",
 			Desc = "The window, toasts and keybind list",
-			Min = 75,
+			Min = SCALE_MIN,
 			Max = 150,
 			Unit = "%",
 			Default = 100,
 			Flag = "Supra.UIScale",
 			Callback = function(v)
+				-- a manual value ends auto-fit; values from fitMobile match
+				-- APP.autoFit within rounding and keep it alive for rotation
+				if APP.autoFit == nil or math.abs(v / 100 - APP.autoFit) > 0.005 then
+					APP.autoFit = nil
+				end
 				-- as big as fits this screen, in whole steps the slider then shows
 				local room = screen.AbsoluteSize
-				local fits = math.max(75, math.floor(math.min(room.X / root.Size.X.Offset, room.Y / root.Size.Y.Offset) * 100))
+				local fits = math.max(SCALE_MIN, math.floor(math.min(room.X / root.Size.X.Offset, room.Y / root.Size.Y.Offset) * 100))
 				if v > fits then
 					SETTERS["Supra.UIScale"](fits)
 					return
 				end
 				local held = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
-				scaleTo(v / 100, if held then UserInputService:GetMouseLocation().X else nil)
+				local pointerX = if held then UserInputService:GetMouseLocation().X else APP.sliderDragX
+				scaleTo(v / 100, pointerX)
 			end,
 		})
+		table.insert(APP.conns, screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+			if APP.mobile and APP.fitMobile then
+				APP.fitMobile()
+			end
+		end))
 	end
 	-- Transparency and Blur (rev 29): GLASS and its blur, above. 80% is the most:
 	-- past it a card is mostly game and its text loses its ground.
@@ -10261,7 +10699,7 @@ local function buildSettingsContent()
 	})
 	interfaceCard:Toggle({
 		Name = "Keybind list",
-		Desc = "Shows the bound toggles that are on",
+		Desc = if APP.mobile then "Tappable list of key-bound toggles" else "Shows the bound toggles that are on",
 		Flag = "Supra.KeybindList",
 		Callback = function(on)
 			KEYLIST.setOn(on)
@@ -10496,9 +10934,15 @@ local function buildSettingsContent()
 				SETTERS["Supra.LockLayout"](true)
 			end
 			local us = data.uiScale
-			if type(us) == "number" and us >= 0.75 and us <= 1.5 then
+			if type(us) == "number" and us >= (SCALE_MIN / 100 - 0.0001) and us <= 1.5 then
+				local pct = math.floor(us * 100 + 0.5)
+				-- a saved value that is this device's fit stays auto; a different
+				-- one is the player's own scale and must survive rotation
+				if not (APP.mobile and APP.autoFit and math.abs(us - APP.autoFit) <= 0.005) then
+					APP.autoFit = nil
+				end
 				-- the slider caps it to what fits this screen
-				SETTERS["Supra.UIScale"](math.floor(us * 100 + 0.5))
+				SETTERS["Supra.UIScale"](pct)
 			end
 			local tr = data.transparency
 			if type(tr) == "number" and tr > 0 and tr <= 80 then
@@ -10570,19 +11014,29 @@ function Library:Window(o: { Title: string?, Folder: string?, Theme: string?, Fo
 	end
 	-- The opening spot stays fully on screen (the old edge clamp); only dragging
 	-- takes the window past the edges, where keepOnScreen keeps it grabbable.
-	do
-		local s = screen.AbsoluteSize
-		if s.X > 0 and s.Y > 0 then
-			local k = rootScale.Scale
-			root.Position = UDim2.fromOffset(
-				math.clamp(360, 0, math.max(0, math.floor(s.X - W * k))),
-				math.clamp(170, 0, math.max(0, math.floor(s.Y - H * k)))
-			)
+	-- On mobile the fit helper sets the scale and centres the window instead.
+	if APP.mobile and APP.fitMobile then
+		APP.fitMobile(true)
+	else
+		do
+			local s = screen.AbsoluteSize
+			if s.X > 0 and s.Y > 0 then
+				local k = rootScale.Scale
+				root.Position = UDim2.fromOffset(
+					math.clamp(360, 0, math.max(0, math.floor(s.X - W * k))),
+					math.clamp(170, 0, math.max(0, math.floor(s.Y - H * k)))
+				)
+			end
 		end
 	end
 	loadSettings(fam and fam.name)
 	-- the family the settings left open, which may not have changed at all
 	TH.setFont(TH.family().fontId or TH.baseFont)
+	if APP.mobile and APP.fitMobile then
+		-- recentre after a loaded layout size; a loaded custom scale is left
+		-- for its queued setter to apply about the window's middle
+		APP.fitMobile()
+	end
 	-- the default spot may not fit a small screen, or a loaded UI scale
 	keepOnScreen()
 	refreshConfigs()
@@ -10591,6 +11045,9 @@ function Library:Window(o: { Title: string?, Folder: string?, Theme: string?, Fo
 	-- fades them in too; a Toggle(false) before then keeps it shut.
 	root.Visible = false
 	task.defer(function()
+		if APP.mobile and APP.fitMobile then
+			APP.fitMobile()
+		end
 		if APP.shown and not root.Visible then
 			APP.shown = false -- Toggle acts only on a change
 			Library:Toggle(true)
