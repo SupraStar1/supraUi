@@ -873,8 +873,11 @@ local SIDE_W = 206
 -- Geist, downloaded and registered by Fonts on first run. The previous face
 -- (Gotham) has a visibly smaller x-height, which is why 13px descriptions
 -- rendered mushy next to everything around them.
-local FONT_FAMILY = "Geist"
-local FONT_ID, FONT_IS_CUSTOM = Fonts.resolve(FONT_FAMILY)
+-- Top-level values kept in one table: Luau allows 200 active locals per function at -O0,
+-- and some executors compile scripts at -O0.
+local Hoisted = {}
+Hoisted.FONT_FAMILY = "Geist"
+local FONT_ID, FONT_IS_CUSTOM = Fonts.resolve(Hoisted.FONT_FAMILY)
 TH.baseFont = FONT_ID -- the window's typeface, Window{ Font } aside; TH.setFont swaps
 
 -- Type and icon scale live here. On a 2048-wide viewport 13px text and a 16px
@@ -1046,7 +1049,7 @@ end
 -- hue and offsetting the second by a bounded 18-58 degrees keeps the pair
 -- reading as a single gradient, and pinning saturation and value high keeps it
 -- legible against the near-black panels.
-local function randomAccent(): (Color3, Color3)
+function Hoisted.randomAccent(): (Color3, Color3)
 	local h = math.random()
 	local spread = (0.05 + math.random() * 0.11) * (math.random(0, 1) == 0 and 1 or -1)
 	return Color3.fromHSV(h, 0.78 + math.random() * 0.17, 0.95),
@@ -1479,7 +1482,7 @@ end
 
 ---------------------------------------------------------------------- window --
 
-local function guiParent(): Instance
+function Hoisted.guiParent(): Instance
 	local ok, h = pcall(function()
 		return gethui()
 	end)
@@ -1597,7 +1600,7 @@ local screen = new("ScreenGui", {
 	IgnoreGuiInset = true,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 	DisplayOrder = 999,
-	Parent = guiParent(),
+	Parent = Hoisted.guiParent(),
 })
 APP.gui = screen
 
@@ -1617,7 +1620,7 @@ local root = new("Frame", {
 -- are screen pixels and offsets are not: divide by the scale to turn one into
 -- the other.
 local rootScale = new("UIScale", { Parent = root })
-local function followScale(o: GuiObject)
+function Hoisted.followScale(o: GuiObject)
 	local u = new("UIScale", { Parent = o, Scale = rootScale.Scale })
 	table.insert(
 		APP.conns,
@@ -1709,7 +1712,7 @@ local EDGE_X, EDGE_Y = 140, 44
 -- list or a big UI scale goes back once there is room. set is where clamping
 -- last put it: a Position that differs was moved by something else.
 local SPOT = { want = {} :: { [GuiObject]: Vector2 }, set = {} :: { [GuiObject]: UDim2 } }
-local function offBounds(sizeX: number, sizeY: number, s: Vector2): (number, number, number, number)
+function Hoisted.offBounds(sizeX: number, sizeY: number, s: Vector2): (number, number, number, number)
 	local minX, maxX
 	if sizeX > EDGE_X then
 		minX = -(sizeX - EDGE_X)
@@ -1742,7 +1745,7 @@ local function keepOnScreen()
 		local size = Vector2.new(f.Size.X.Offset, f.Size.Y.Offset) * rootScale.Scale
 		local x = base.X + want.X * k
 		local y = base.Y + want.Y * k
-		local minX, maxX, minY, maxY = offBounds(size.X, size.Y, s)
+		local minX, maxX, minY, maxY = Hoisted.offBounds(size.X, size.Y, s)
 		local cx = math.clamp(x, minX, maxX)
 		local cy = math.clamp(y, minY, maxY)
 		-- an unclamped axis takes want as it is; dividing by k could round it down
@@ -1874,7 +1877,7 @@ local brand = new("Frame", {
 -- keeps its accent-gradient letter underneath; the mark sits on top in the
 -- same onAccent ink, so if the raster ever failed the letter tile is still
 -- there (rev 28: the old texture logo with the blue S is replaced by this).
-local function brandLogo(tile: Frame, z: number, size: number?, x: number?, y: number?): ImageLabel?
+function Hoisted.brandLogo(tile: Frame, z: number, size: number?, x: number?, y: number?): ImageLabel?
 	local sz = size or 18
 	local ok, mark = pcall(Icons.draw, tile, "supra-mark", T.ink, nil, x or 0, y or 0, z, sz)
 	if not ok or not mark then
@@ -1886,7 +1889,7 @@ local function brandLogo(tile: Frame, z: number, size: number?, x: number?, y: n
 	return mark
 end
 
-local tile = new("Frame", {
+Hoisted.tile = new("Frame", {
 	Parent = brand,
 	Size = UDim2.fromOffset(28, 28),
 	Position = UDim2.fromOffset(0, 3),
@@ -1894,8 +1897,8 @@ local tile = new("Frame", {
 	BorderSizePixel = 0,
 	ZIndex = 4,
 })
-local tileLetter = new("TextLabel", {
-	Parent = tile,
+Hoisted.tileLetter = new("TextLabel", {
+	Parent = Hoisted.tile,
 	BackgroundTransparency = 1,
 	Size = UDim2.fromScale(1, 1),
 	FontFace = PF(Enum.FontWeight.Bold),
@@ -1905,8 +1908,8 @@ local tileLetter = new("TextLabel", {
 	Visible = false,
 	ZIndex = 6,
 })
-local tileMark = brandLogo(tile, 7, 24, 2, 2)
-tileLetter.Visible = tileMark == nil
+Hoisted.tileMark = Hoisted.brandLogo(Hoisted.tile, 7, 24, 2, 2)
+Hoisted.tileLetter.Visible = Hoisted.tileMark == nil
 local brandText = label(brand, "Supra", 15, T.ink, Enum.FontWeight.SemiBold, 5)
 brandText.Position = UDim2.fromOffset(38, 0)
 brandText.Size = UDim2.new(1, -38, 1, 0)
@@ -1941,7 +1944,7 @@ local navHolder = new("ScrollingFrame", {
 	ZIndex = 5, -- over the glide highlight, which the list layout must not place
 })
 -- the highlights that glide between sidebar items and between tab pills
-local GLIDE = { nav = MOTION.glide(side, side, 4, R, 8) }
+Hoisted.GLIDE = { nav = MOTION.glide(side, side, 4, R, 8) }
 new("UIListLayout", {
 	Parent = navHolder,
 	Padding = UDim.new(0, 2),
@@ -2055,11 +2058,11 @@ do
 		Padding = UDim.new(0, 2),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 	})
-	GLIDE.tab = MOTION.glide(tray, segment, 5, 6, 0)
+	Hoisted.GLIDE.tab = MOTION.glide(tray, segment, 5, 6, 0)
 end
 
 -- accent cluster, right side of the top bar
-local cluster = new("Frame", {
+Hoisted.cluster = new("Frame", {
 	Parent = topbar,
 	Name = "Cluster",
 	BackgroundTransparency = 1,
@@ -2071,7 +2074,7 @@ local cluster = new("Frame", {
 -- a single swatch showing the accent PAIR as it is actually used, rather than
 -- two flat dots that say nothing about the gradient
 local swatch = new("Frame", {
-	Parent = cluster,
+	Parent = Hoisted.cluster,
 	Size = UDim2.fromOffset(38, 22),
 	Position = UDim2.fromOffset(0, 2),
 	BorderSizePixel = 0,
@@ -2086,9 +2089,9 @@ if APP.mobile then
 end
 MOTION.press(swatch, swatchHit)
 
-local function iconButton(x: number, glyph: string, z: number, onClick: (() -> ())?)
+function Hoisted.iconButton(x: number, glyph: string, z: number, onClick: (() -> ())?)
 	local b = new("Frame", {
-		Parent = cluster,
+		Parent = Hoisted.cluster,
 		Name = "Icon_" .. glyph,
 		Size = UDim2.fromOffset(26, 26),
 		Position = UDim2.fromOffset(x, 0),
@@ -2124,11 +2127,11 @@ end
 -- Randomise lives inside the colour picker only. A second reroll button here
 -- was the same action twice within 200px.
 -- moon while dark, sun while light; the theme setting wires it up
-local moonBtn = iconButton(48, "moon", 6)
+local moonBtn = Hoisted.iconButton(48, "moon", 6)
 Icons.draw(moonBtn, "sun", T.dim, T.well, 4, 4, 7, IC.bar).Name = "Sun"
 moonBtn.Sun.Visible = false
 -- opens the settings window; the padlock (the dock layout) sits at 76
-local gearBtn = iconButton(104, "settings", 6)
+Hoisted.gearBtn = Hoisted.iconButton(104, "settings", 6)
 
 -- Where you are, in the dead space between the tab tray and the accent
 -- cluster. The sidebar highlight and the active tab pill already carry this
@@ -2167,8 +2170,8 @@ local function crumbLabel(order: number, colour: Color3, weight: Enum.FontWeight
 	})
 end
 
-local crumbPage = crumbLabel(1, T.ink, Enum.FontWeight.SemiBold)
-local crumbTab = crumbLabel(3, T.dim, Enum.FontWeight.Regular)
+Hoisted.crumbPage = crumbLabel(1, T.ink, Enum.FontWeight.SemiBold)
+Hoisted.crumbTab = crumbLabel(3, T.dim, Enum.FontWeight.Regular)
 local crumbSep = crumbLabel(2, T.faint, Enum.FontWeight.Regular)
 crumbSep.Text = utf8.char(0x203A)
 
@@ -2216,7 +2219,7 @@ local function dragArea(area: GuiObject, z: number, onMove: (number, number) -> 
 	return button
 end
 
-local HUE_STOPS = ColorSequence.new({
+Hoisted.HUE_STOPS = ColorSequence.new({
 	ColorSequenceKeypoint.new(0.000, Color3.fromRGB(255, 0, 0)),
 	ColorSequenceKeypoint.new(0.167, Color3.fromRGB(255, 255, 0)),
 	ColorSequenceKeypoint.new(0.333, Color3.fromRGB(0, 255, 0)),
@@ -2332,7 +2335,7 @@ local function refreshPicker()
 end
 
 -- the two slot buttons double as previews of the exact colours being edited
-local function slotButton(x: number, index: number): Frame
+function Hoisted.slotButton(x: number, index: number): Frame
 	local f = new("Frame", {
 		Parent = pickBody,
 		Name = "Slot" .. index,
@@ -2349,8 +2352,8 @@ local function slotButton(x: number, index: number): Frame
 	end)
 	return f
 end
-swatchA = slotButton(12, 1)
-swatchB = slotButton(112, 2)
+swatchA = Hoisted.slotButton(12, 1)
+swatchB = Hoisted.slotButton(112, 2)
 
 sv = new("Frame", {
 	Parent = pickBody,
@@ -2365,7 +2368,7 @@ corner(sv, 6)
 svGrad = new("UIGradient", { Parent = sv, Color = ColorSequence.new(T.white, Color3.fromRGB(255, 0, 0)) })
 -- Roblox allows one UIGradient per object, so value is a second frame: black,
 -- faded out at the top by a TRANSPARENCY gradient rather than a colour one.
-local shade = new("Frame", {
+Hoisted.shade = new("Frame", {
 	Parent = sv,
 	Name = "Shade",
 	Size = UDim2.fromScale(1, 1),
@@ -2373,9 +2376,9 @@ local shade = new("Frame", {
 	BorderSizePixel = 0,
 	ZIndex = 42,
 })
-corner(shade, 6)
+corner(Hoisted.shade, 6)
 new("UIGradient", {
-	Parent = shade,
+	Parent = Hoisted.shade,
 	Rotation = 90,
 	Transparency = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 1),
@@ -2404,7 +2407,7 @@ hueBar = new("Frame", {
 	ZIndex = 41,
 })
 corner(hueBar, -1)
-new("UIGradient", { Parent = hueBar, Color = HUE_STOPS })
+new("UIGradient", { Parent = hueBar, Color = Hoisted.HUE_STOPS })
 
 hueCursor = new("Frame", {
 	Parent = hueBar,
@@ -2449,7 +2452,7 @@ end
 
 -- Accepts "#RRGGBB", "RRGGBB", "#RGB" or "RGB". Returns nil for anything else,
 -- including the empty string, so a stray Enter cannot blank the accent.
-local function parseHex(str: string): Color3?
+function Hoisted.parseHex(str: string): Color3?
 	local body = string.match(str, "^%s*#?(%x+)%s*$")
 	if not body then
 		return nil
@@ -2509,9 +2512,9 @@ local randomBtn = new("Frame", {
 corner(randomBtn, 6)
 stroke(randomBtn, T.line, 1, 0)
 Icons.draw(randomBtn, "reroll", T.dim, T.ctrl, 8, 4, 42, IC.row)
-local randomLbl = label(randomBtn, "Randomise", FS.hex, T.ink, Enum.FontWeight.Medium, 42)
-randomLbl.Position = UDim2.fromOffset(28, 0)
-randomLbl.Size = UDim2.new(1, -34, 1, 0)
+Hoisted.randomLbl = label(randomBtn, "Randomise", FS.hex, T.ink, Enum.FontWeight.Medium, 42)
+Hoisted.randomLbl.Position = UDim2.fromOffset(28, 0)
+Hoisted.randomLbl.Size = UDim2.new(1, -34, 1, 0)
 local randomHit = hit(randomBtn, 44)
 randomHit.MouseEnter:Connect(function()
 	TweenService:Create(randomBtn, QUICK, { BackgroundColor3 = T.hover }):Play()
@@ -2536,8 +2539,8 @@ dragArea(ALPHA.bar, 43, function(x)
 	pushPicked()
 end)
 
-local function commitHex()
-	local c = parseHex(hexBox.Text)
+function Hoisted.commitHex()
+	local c = Hoisted.parseHex(hexBox.Text)
 	if not c then
 		refreshPicker()
 		return
@@ -2556,10 +2559,10 @@ local function commitHex()
 	refreshPicker()
 	pushPicked()
 end
-hexBox.FocusLost:Connect(commitHex)
+hexBox.FocusLost:Connect(Hoisted.commitHex)
 
 randomHit.Activated:Connect(function()
-	local a1, a2 = randomAccent()
+	local a1, a2 = Hoisted.randomAccent()
 	hsv[1] = { Color3.toHSV(a1) }
 	hsv[2] = { Color3.toHSV(a2) }
 	refreshPicker()
@@ -2572,7 +2575,7 @@ local function closePicker()
 	-- was typed for: FocusLost alone may run after the next open has already
 	-- retargeted the picker, depending on the place's signal behaviour.
 	if hexBox:IsFocused() then
-		commitHex()
+		Hoisted.commitHex()
 		hexBox:ReleaseFocus()
 	end
 	MOTION.fold(picker)
@@ -2583,7 +2586,7 @@ end
 -- colours is { a1, a2 } for the accent pair or { c } for one colour; apply
 -- gets (slot 1, slot 2, transparency) after every edit. alpha, a colour's
 -- transparency, shows the alpha bar.
-local function openPicker(anchor: GuiObject, colours: { Color3 }, apply: (Color3, Color3, number) -> (), alpha: number?)
+function Hoisted.openPicker(anchor: GuiObject, colours: { Color3 }, apply: (Color3, Color3, number) -> (), alpha: number?)
 	local same = picker.Visible and pickOwner == anchor
 	closePicker()
 	if same then
@@ -2653,14 +2656,14 @@ table.insert(
 )
 
 swatchHit.Activated:Connect(function()
-	openPicker(swatch, { T.a1, T.a2 }, setAccent)
+	Hoisted.openPicker(swatch, { T.a1, T.a2 }, setAccent)
 end)
 
 ------------------------------------------------------------ dropdown menu --
 
 -- What the box shows. Multi-select lists its picks in OPTION order, not click
 -- order, so the text does not reshuffle as items are toggled.
-local function dropdownText(options: { string }, multi: boolean, value: any): string
+function Hoisted.dropdownText(options: { string }, multi: boolean, value: any): string
 	if not multi then
 		return value or "None"
 	end
@@ -2676,7 +2679,7 @@ end
 -- Flips one option in a multi-select list. Refuses to empty the list unless
 -- allowNone, because most multi-selects (hitbox parts, say) mean nothing
 -- empty. Returns whether anything changed.
-local function toggleOption(selected: { string }, option: string, allowNone: boolean): boolean
+function Hoisted.toggleOption(selected: { string }, option: string, allowNone: boolean): boolean
 	local i = table.find(selected, option)
 	if not i then
 		table.insert(selected, option)
@@ -2777,7 +2780,7 @@ local MENU_ROWS = 8
 
 -- Height for n visible rows: at least one (the "No matches" row while
 -- searching), at most MENU_ROWS, plus the search field when there is one.
-local function menuHeight(n: number, searchable: boolean): number
+function Hoisted.menuHeight(n: number, searchable: boolean): number
 	local rows = math.clamp(n, 1, MENU_ROWS)
 	local top = if searchable then SEARCH_H + MENU_PAD else 0
 	return MENU_PAD * 2 + top + rows * ITEM_H + (rows - 1) * ITEM_GAP
@@ -2805,7 +2808,7 @@ halo(ddMenu, Color3.new(0, 0, 0), R, 0.45, 5, 10, 39)
 hit(ddMenu, 39, "Sink")
 -- The contents sit in a clip of the menu's size, so the search field cannot
 -- stick out of a menu folding shut; the halo stays outside it.
-local ddClip = new("Frame", {
+Hoisted.ddClip = new("Frame", {
 	Parent = ddMenu,
 	Name = "Clip",
 	BackgroundTransparency = 1,
@@ -2818,7 +2821,7 @@ local ddClip = new("Frame", {
 -- UIPadding: a ScrollingFrame resolves child Scale against its canvas and its
 -- padding does not shrink that, which is what clipped the right column before.
 local ddList = new("ScrollingFrame", {
-	Parent = ddClip,
+	Parent = Hoisted.ddClip,
 	Name = "Items",
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
@@ -2843,7 +2846,7 @@ new("UIListLayout", {
 -- row of chrome for finding something already on screen. Styled as the sidebar
 -- search so the two read as the same control.
 local ddSearch = new("Frame", {
-	Parent = ddClip,
+	Parent = Hoisted.ddClip,
 	Name = "Search",
 	Visible = false,
 	Position = UDim2.fromOffset(MENU_PAD, MENU_PAD),
@@ -2906,7 +2909,7 @@ end
 -- order, so an empty query is the original list) and returns the menu height
 -- that fits. The top edge stays put while typing, so the field being typed in
 -- never moves.
-local function applyFilter(): number
+function Hoisted.applyFilter(): number
 	local q = normaliseQuery(ddQuery.Text)
 	local ranked = {}
 	for _, it in ipairs(ddItems) do
@@ -2930,13 +2933,13 @@ local function applyFilter(): number
 		ddEmpty.Visible = #ranked == 0
 	end
 	ddList.CanvasPosition = Vector2.zero
-	return menuHeight(#ranked, ddSearch.Visible)
+	return Hoisted.menuHeight(#ranked, ddSearch.Visible)
 end
 
 ddQuery:GetPropertyChangedSignal("Text"):Connect(function()
 	if ddCurrent then
 		-- only the height: an unfold still running keeps its Position tween
-		TweenService:Create(ddMenu, MOTION.enter, { Size = UDim2.fromOffset(MENU_W, applyFilter()) }):Play()
+		TweenService:Create(ddMenu, MOTION.enter, { Size = UDim2.fromOffset(MENU_W, Hoisted.applyFilter()) }):Play()
 	end
 end)
 -- Enter takes the best match, so open, type, Enter never needs the mouse. A
@@ -2960,7 +2963,7 @@ end)
 -- keep rebuilds the menu that is already open, after its options or value
 -- changed under it (a player joined or left): it stays open, with what was
 -- typed, the scroll and the focus as they were.
-local function openDropdown(dd: Dropdown, keep: boolean?)
+function Hoisted.openDropdown(dd: Dropdown, keep: boolean?)
 	if not keep then
 		local same = ddCurrent == dd
 		closeDropdown()
@@ -3014,7 +3017,7 @@ local function openDropdown(dd: Dropdown, keep: boolean?)
 				end
 				return
 			end
-			if toggleOption(dd.value, option, dd.allowNone) then
+			if Hoisted.toggleOption(dd.value, option, dd.allowNone) then
 				dd.value = fitDropdown(dd.options, true, true, dd.value) -- back into option order
 				local now = table.find(dd.value, option) ~= nil
 				t.TextColor3 = if now then accentInk() else T.ink
@@ -3040,13 +3043,13 @@ local function openDropdown(dd: Dropdown, keep: boolean?)
 	if keep and not searchable and ddQuery:IsFocused() then
 		ddQuery:ReleaseFocus() -- the list got short enough to lose its field
 	end
-	local menuH = applyFilter()
+	local menuH = Hoisted.applyFilter()
 	if keep and not searchable then
 		-- the field is gone, so an Enter still queued from it must pick nothing
 		ddTop = nil
 	end
 
-	local h = menuHeight(#dd.options, searchable)
+	local h = Hoisted.menuHeight(#dd.options, searchable)
 	-- in root's offsets: screen pixels divided by the UI scale. The box's rest
 	-- rect, since the click that got here may have it pressed in.
 	local k = rootScale.Scale
@@ -3125,7 +3128,7 @@ local pageHolder = new("Frame", {
 
 ------------------------------------------------------------------ components --
 
-local function makeToggle(parent: GuiObject, state: boolean, onChange: (boolean) -> ())
+function Hoisted.makeToggle(parent: GuiObject, state: boolean, onChange: (boolean) -> ())
 	local holder = new("Frame", {
 		Parent = parent,
 		Name = "Toggle",
@@ -3251,7 +3254,7 @@ local MOUSE_BIND = {
 	[Enum.UserInputType.MouseButton3] = "MB3",
 }
 
-local function bindName(input: InputObject): string?
+function Hoisted.bindName(input: InputObject): string?
 	local mouse = MOUSE_BIND[input.UserInputType]
 	if mouse then
 		return mouse
@@ -3266,7 +3269,7 @@ local function bindName(input: InputObject): string?
 end
 
 -- KeyCode names too long for a chip
-local SHORT_KEY = {
+Hoisted.SHORT_KEY = {
 	LeftShift = "LShift",
 	RightShift = "RShift",
 	LeftControl = "LCtrl",
@@ -3292,7 +3295,7 @@ local function keyLabel(name: string?): string
 	if not name then
 		return "None"
 	end
-	return SHORT_KEY[name] or name
+	return Hoisted.SHORT_KEY[name] or name
 end
 
 -- down runs on press. A bind with an up (a hold-mode toggle) counts as held
@@ -3320,7 +3323,7 @@ local capture: { bind: Bind, pending: string?, finish: (string?) -> () }? = nil
 table.insert(
 	APP.conns,
 	UserInputService.InputBegan:Connect(function(input, gpe)
-		local name = bindName(input)
+		local name = Hoisted.bindName(input)
 		if capture then
 			-- A click on this UI is not a key choice: it lands on this chip, another
 			-- chip or a control, and the GUI handles it. MB1 is bound by clicking
@@ -3366,7 +3369,7 @@ table.insert(
 table.insert(
 	APP.conns,
 	UserInputService.InputEnded:Connect(function(input)
-		local name = bindName(input)
+		local name = Hoisted.bindName(input)
 		if not name then
 			return
 		end
@@ -3403,7 +3406,7 @@ table.insert(
 -- right: distance from the row's right edge. onChange gets the new key (nil
 -- for none) whenever it actually changes. Returns the setter scripts and
 -- configs go through.
-local function makeBindChip(row: GuiObject, bind: Bind, right: number, onChange: (string?) -> ())
+function Hoisted.makeBindChip(row: GuiObject, bind: Bind, right: number, onChange: (string?) -> ())
 	local chip = new("Frame", {
 		Parent = row,
 		Name = "Bind",
@@ -3485,7 +3488,7 @@ end
 
 -- Decimal places a step implies: 1 -> 0, 0.05 -> 2. Formatted with %.10g
 -- first, because 0.1 is stored as 0.1000000000000000055.
-local function stepDecimals(step: number): number
+function Hoisted.stepDecimals(step: number): number
 	local frac = string.match(string.format("%.10g", step), "%.(%d+)$")
 	return if frac then #frac else 0
 end
@@ -3493,21 +3496,21 @@ end
 -- The step nearest v, counted from min, inside [min, max]. The top is the last
 -- whole step, which is max itself when the range divides evenly; the epsilon
 -- is there because (1 - 0) / 0.1 is 9.999999999999998.
-local function snapValue(v: number, min: number, max: number, step: number): number
+function Hoisted.snapValue(v: number, min: number, max: number, step: number): number
 	local n = math.floor((math.clamp(v, min, max) - min) / step + 0.5)
 	n = math.min(n, math.floor((max - min) / step + 1e-9))
-	local r = tonumber(string.format("%." .. stepDecimals(step) .. "f", min + n * step)) :: number
+	local r = tonumber(string.format("%." .. Hoisted.stepDecimals(step) .. "f", min + n * step)) :: number
 	return if r == 0 then 0 else r -- -0 would print as "-0.0"
 end
 
-local function sliderText(v: number, step: number, unit: string): string
-	local s = string.format("%." .. stepDecimals(step) .. "f", v)
+function Hoisted.sliderText(v: number, step: number, unit: string): string
+	local s = string.format("%." .. Hoisted.stepDecimals(step) .. "f", v)
 	return if unit ~= "" then s .. " " .. unit else s
 end
 
 -- Returns the setter. onChange runs only when the snapped value moves, so a
 -- drag inside one step does not repeat the callback.
-local function makeSlider(parent: GuiObject, value: number, min: number, max: number, step: number, onChange: (number) -> ())
+function Hoisted.makeSlider(parent: GuiObject, value: number, min: number, max: number, step: number, onChange: (number) -> ())
 	local track = new("Frame", {
 		Parent = parent,
 		BackgroundColor3 = T.track,
@@ -3542,7 +3545,7 @@ local function makeSlider(parent: GuiObject, value: number, min: number, max: nu
 	end)
 
 	local function set(v: number)
-		v = snapValue(v, min, max, step)
+		v = Hoisted.snapValue(v, min, max, step)
 		if v == value then
 			return
 		end
@@ -3610,7 +3613,7 @@ local function makeSlider(parent: GuiObject, value: number, min: number, max: nu
 	return set
 end
 
-local function valueChip(parent: GuiObject, text: string, width: number, z: number)
+function Hoisted.valueChip(parent: GuiObject, text: string, width: number, z: number)
 	local chip = new("Frame", {
 		Parent = parent,
 		AnchorPoint = Vector2.new(1, 0),
@@ -3659,7 +3662,7 @@ do
 	corner(panel, R)
 	stroke(panel, T.line, 1, 0)
 	halo(panel, Color3.new(0, 0, 0), R, 0.45, 5, 10, 0)
-	followScale(panel)
+	Hoisted.followScale(panel)
 	local glyph = Icons.draw(panel, "keyboard", accentInk(), nil, 13, 11, 1, IC.card)
 	local title = label(panel, "Keybinds", FS.card, T.ink, Enum.FontWeight.SemiBold, 1)
 	title.Position = UDim2.fromOffset(42, 0)
@@ -3913,7 +3916,7 @@ do
 	HUD.panel = panel
 	corner(panel, R)
 	local panelStroke = stroke(panel, T.line, 1, 0)
-	followScale(panel)
+	Hoisted.followScale(panel)
 	-- MEASURED: screen.AbsoluteSize read while the ScreenGui is still disabled
 	-- can be stale (a wide screen reported ~807 px here), so the home corner
 	-- is worked out on every relayout until the panel is dragged or loaded.
@@ -3928,7 +3931,7 @@ do
 		local want = homeSpot()
 		local s = screen.AbsoluteSize
 		local size = Vector2.new(WIDTH, panel.Size.Y.Offset) * rootScale.Scale
-		local minX, maxX, minY, maxY = offBounds(size.X, size.Y, s)
+		local minX, maxX, minY, maxY = Hoisted.offBounds(size.X, size.Y, s)
 		local cx = math.clamp(want.X, minX, maxX)
 		local cy = math.clamp(want.Y, minY, maxY)
 		return Vector2.new(if cx == want.X then want.X else math.floor(cx), if cy == want.Y then want.Y else math.floor(cy))
@@ -4047,7 +4050,7 @@ do
 	brandS.Size = UDim2.fromScale(1, 1)
 	brandS.TextXAlignment = Enum.TextXAlignment.Center
 	brandS.Visible = false
-	local brandMark = brandLogo(brandTile, 5, 14, 2, 2)
+	local brandMark = Hoisted.brandLogo(brandTile, 5, 14, 2, 2)
 	brandS.Visible = brandMark == nil
 	local brandWord = label(top, "SUPRA", 11, T.white, Enum.FontWeight.Bold, 3)
 	brandWord.Position = UDim2.fromOffset(36, 0)
@@ -4157,7 +4160,7 @@ do
 		logoS.Size = UDim2.fromScale(1, 1)
 		logoS.TextXAlignment = Enum.TextXAlignment.Center
 		logoS.Visible = false
-		local logoMark = brandLogo(logoTile, 9, 30, 7, 7)
+		local logoMark = Hoisted.brandLogo(logoTile, 9, 30, 7, 7)
 		logoS.Visible = logoMark == nil
 		local player = Players.LocalPlayer
 		local pName = label(pf, (player and player.DisplayName) or "Player", 15, T.ink, Enum.FontWeight.SemiBold, 5)
@@ -5298,7 +5301,7 @@ end
 ------------------------------------------------------------------ row kinds --
 
 -- Rows are one title line (46); sliders add the value-chip line over their track (62).
-local ROW_H = { toggle = 46, slider = 62, dropdown = 46, colour = 46, keybind = 46, button = 46, textbox = 46, label = 46 }
+Hoisted.ROW_H = { toggle = 46, slider = 62, dropdown = 46, colour = 46, keybind = 46, button = 46, textbox = 46, label = 46 }
 
 -- Every row the sidebar search can find. A card opts in with a `search` field
 -- (Tab:Card and settingsCard set it); its rows are added as they are made.
@@ -5328,7 +5331,7 @@ local TIER: any = {
 	rows = {}, -- one apply() per row that has ever been marked premium
 }
 
-local function applyTier()
+function Hoisted.applyTier()
 	for _, apply in ipairs(TIER.rows) do
 		apply()
 	end
@@ -5776,7 +5779,7 @@ end
 
 local function rowBase(c, o, kind: string, api)
 	local name, desc = o.Name, o.Desc
-	local h = ROW_H[kind]
+	local h = Hoisted.ROW_H[kind]
 	c.rows += 1
 	local row = new("Frame", {
 		Parent = c.body,
@@ -6109,7 +6112,7 @@ end
 
 ------------------------------------------------------------------ card build --
 
-local function buildCard(parent: GuiObject, name: string, icon: string?, order: number)
+function Hoisted.buildCard(parent: GuiObject, name: string, icon: string?, order: number)
 	-- the band below stays solid over the see-through body: its foot squares
 	-- its bottom by overlapping it, which would show doubled
 	local card = GLASS.add(new("Frame", {
@@ -6262,7 +6265,7 @@ end
 
 -- A tab pill in a segment tray. The padding sits on the label rather than the
 -- pill, so the scale-sized hit button covers the pill's whole width.
-local function makePill(parent: GuiObject, text: string, order: number, z: number)
+function Hoisted.makePill(parent: GuiObject, text: string, order: number, z: number)
 	local frame = new("Frame", {
 		Parent = parent,
 		Name = "Tab_" .. text,
@@ -6321,7 +6324,7 @@ local function paintPill(p, on: boolean, glide: boolean?)
 	end
 end
 
-local function buildTabPage(name: string)
+function Hoisted.buildTabPage(name: string)
 	local page = new("ScrollingFrame", {
 		Parent = pageHolder,
 		Name = "Page_" .. name,
@@ -6380,7 +6383,7 @@ local function buildTabPage(name: string)
 	return page, cols, list
 end
 
-local function buildNavItem(name: string, icon: string?, order: number)
+function Hoisted.buildNavItem(name: string, icon: string?, order: number)
 	local b = new("Frame", {
 		Parent = navHolder,
 		Name = "Nav_" .. name,
@@ -6445,7 +6448,7 @@ local function setActiveNav(index: number, tabIndex: number?)
 			local item = navItems[index]
 			paintPill(navItems[fromNav], false, true)
 			paintPill(item, true, true)
-			GLIDE.nav(navItems[fromNav].frame, item.frame, function()
+			Hoisted.GLIDE.nav(navItems[fromNav].frame, item.frame, function()
 				if activeNav == index then
 					paintPill(item, true)
 				end
@@ -6465,7 +6468,7 @@ local function setActiveNav(index: number, tabIndex: number?)
 		local entry = tabs[t]
 		paintPill(tabs[fromTab], false, true)
 		paintPill(entry, true, true)
-		GLIDE.tab(tabs[fromTab].frame, entry.frame, function()
+		Hoisted.GLIDE.tab(tabs[fromTab].frame, entry.frame, function()
 			if activeNav == index and activeTab == t then
 				paintPill(entry, true)
 			end
@@ -6475,8 +6478,8 @@ local function setActiveNav(index: number, tabIndex: number?)
 			paintPill(entry, i == t)
 		end
 	end
-	crumbPage.Text = navItems[index].name
-	crumbTab.Text = if tab then tab.text.Text else ""
+	Hoisted.crumbPage.Text = navItems[index].name
+	Hoisted.crumbTab.Text = if tab then tab.text.Text else ""
 	crumbSep.Visible = tab ~= nil
 end
 -- the open item's and tab's labels are T.onAccent, which follows the accent
@@ -6497,7 +6500,7 @@ end)
 -- roles becomes the same role in the new theme. Code that reads T when it runs
 -- picks the new palette up by itself; this handles what was painted once at
 -- build time. KeepColour marks objects whose fill is a value, not a role.
-local function setTheme(name: string)
+function Hoisted.setTheme(name: string)
 	local to = TH.variants[name]
 	if not to or name == theme then
 		return
@@ -6584,7 +6587,7 @@ local DOCK: any = {
 -- when literal: scattered letters across a sentence match almost anything.
 -- fuzzyScore puts every literal match above 9e4 and every scattered one far
 -- below 5e4, which is the line drawn here.
-local function searchScore(e, q: string): number?
+function Hoisted.searchScore(e, q: string): number?
 	local s = fuzzyScore(e.lname, q)
 	if s and s >= 5e4 then
 		return 4e6 + s
@@ -6718,7 +6721,7 @@ do
 		local frames = {}
 		local ranked = {}
 		for _, e in ipairs(SEARCH) do
-			local s = not (e.hidden or e.card.hidden) and searchScore(e, q)
+			local s = not (e.hidden or e.card.hidden) and Hoisted.searchScore(e, q)
 			if s then
 				table.insert(ranked, { e = e, s = s })
 			end
@@ -6961,7 +6964,7 @@ do
 	})
 	local glide = MOTION.glide(tray, row, 31, 6, 0)
 	for k, name in ipairs({ "Settings", "Configuration" }) do
-		local pill = makePill(row, name, k, 32)
+		local pill = Hoisted.makePill(row, name, k, 32)
 		-- cards sit in an inner holder: a ScrollingFrame's own padding does not
 		-- shrink the width its children's Scale resolves against
 		local page = new("ScrollingFrame", {
@@ -7030,7 +7033,7 @@ do
 	end)
 end
 
-gearBtn.Hit.Activated:Connect(function()
+Hoisted.gearBtn.Hit.Activated:Connect(function()
 	setSettingsOpen()
 end)
 
@@ -7258,7 +7261,7 @@ do
 		end
 		local w, h = PAGE_MIN.X, 50 + PAGE_MIN.Y + (if t == "bottom" then 52 else 12)
 		if t == "top" then
-			w = math.max(w, 14 + row + 12 + cluster.Size.X.Offset + 14)
+			w = math.max(w, 14 + row + 12 + Hoisted.cluster.Size.X.Offset + 14)
 		elseif t == "bottom" then
 			w = math.max(w, 14 + row + 14 + gripRoom())
 		elseif t == "left" or t == "right" then
@@ -7589,7 +7592,7 @@ do
 			local on = crumb.AbsolutePosition.X - left >= 12 * rootScale.Scale
 			if on ~= shown then
 				shown = on
-				for _, l in ipairs({ crumbPage, crumbSep, crumbTab }) do
+				for _, l in ipairs({ Hoisted.crumbPage, crumbSep, Hoisted.crumbTab }) do
 					TweenService:Create(l, QUICK, { TextTransparency = if on then 0 else 1 }):Play()
 				end
 			end
@@ -7973,7 +7976,7 @@ do
 				if chipTile then
 					chipTile:Destroy()
 				end
-				local t = tile:Clone() -- now, so it has the accent as it is now
+				local t = Hoisted.tile:Clone() -- now, so it has the accent as it is now
 				t.Position, t.ZIndex, t.Parent = UDim2.fromOffset(12, 12), 61, sideChip
 				chipTile = t
 				chipName.Text = brandText.Text
@@ -8239,7 +8242,7 @@ do
 		-- cannot be moved or resized; the window still drags and resizes and
 		-- values stay editable. The padlock sits between the moon and the gear;
 		-- the Lock layout switch in Settings wires its click, so the two stay in step.
-		local pad = iconButton(76, "unlock", 6)
+		local pad = Hoisted.iconButton(76, "unlock", 6)
 		DOCK.pad = pad
 		local shut = Icons.draw(pad, "lock", T.a2, nil, 4, 4, 7, IC.bar)
 		shut.Name = "Shut"
@@ -8449,7 +8452,7 @@ Window.__index, Page.__index, Tab.__index, Card.__index = Window, Page, Tab, Car
 function Window:SetTier(tier: string)
 	assert(tier == "free" or tier == "premium", 'Supra: SetTier takes "free" or "premium"')
 	TIER.premium = tier == "premium"
-	applyTier()
+	Hoisted.applyTier()
 end
 
 function Window:GetTier(): string
@@ -8524,7 +8527,7 @@ function Window:Page(o: { Name: string, Icon: string?, Section: string? })
 		})
 	end
 
-	local item = buildNavItem(o.Name, o.Icon, i * 10)
+	local item = Hoisted.buildNavItem(o.Name, o.Icon, i * 10)
 	navItems[i] = item
 	tabButtons[i] = {}
 	DOCK.item(item)
@@ -8548,8 +8551,8 @@ function Page:Tab(o: { Name: string })
 	assert(type(o) == "table" and type(o.Name) == "string", "Supra: Tab needs a Name")
 	local i = self.index
 	local j = #tabButtons[i] + 1
-	local page, cols, list = buildTabPage(o.Name)
-	local pill = makePill(segment, o.Name, i * 10 + j, 6)
+	local page, cols, list = Hoisted.buildTabPage(o.Name)
+	local pill = Hoisted.makePill(segment, o.Name, i * 10 + j, 6)
 	DOCK.pill(pill)
 	pill.frame.Visible = activeNav == i
 	pill.page = page
@@ -8596,7 +8599,7 @@ function Tab:Card(o: { Name: string, Icon: string?, Side: number? })
 	assert(side == 1 or side == 2, "Supra: Card Side is 1 (left) or 2 (right)")
 	counts[side] += 1
 	self.made += 1
-	local frame, body, expand = buildCard(self.cols[side], o.Name, o.Icon, self.made)
+	local frame, body, expand = Hoisted.buildCard(self.cols[side], o.Name, o.Icon, self.made)
 	DOCK.cols(self)
 	local p, t = self.pageIndex, self.tabIndex
 	return setmetatable({
@@ -8678,7 +8681,7 @@ function Card:Toggle(o)
 	onAccent(function()
 		title.TextColor3 = if lit then accentInk() else T.ink
 	end)
-	local holder, set, get = makeToggle(row, el.Value, function(on)
+	local holder, set, get = Hoisted.makeToggle(row, el.Value, function(on)
 		lit = on
 		title.TextColor3 = if on then accentInk() else T.ink
 		publish(el, on)
@@ -8712,7 +8715,7 @@ function Card:Toggle(o)
 		end
 	end
 	table.insert(BINDS, bind)
-	local setKey, chip = makeBindChip(row, bind, 64, function(key)
+	local setKey, chip = Hoisted.makeBindChip(row, bind, 64, function(key)
 		publish(bindEl, key or false)
 	end)
 	rs.anchorLock(chip, 97) -- left of the key chip (26 min wide at 64, then 7)
@@ -8734,14 +8737,14 @@ function Card:Slider(o)
 	assert(type(min) == "number" and type(max) == "number" and min < max, "Supra: Slider needs Min < Max")
 	assert(type(step) == "number" and step > 0, "Supra: Slider Step must be above 0")
 	local unit = o.Unit or ""
-	local el = newElement(flag, snapValue(o.Default or min, min, max, step), o.Callback)
+	local el = newElement(flag, Hoisted.snapValue(o.Default or min, min, max, step), o.Callback)
 	local row, title, marker, rs = rowBase(self, o, "slider", el)
 	el.marker = marker
 	reserve(title, 118)
-	local chip, chipText = valueChip(row, sliderText(el.Value, step, unit), 54, 8)
+	local chip, chipText = Hoisted.valueChip(row, Hoisted.sliderText(el.Value, step, unit), 54, 8)
 	rs.anchorLock(chip, 75, 19) -- left of the value chip, level with it
-	local set = makeSlider(row, el.Value, min, max, step, function(v)
-		chipText.Text = sliderText(v, step, unit)
+	local set = Hoisted.makeSlider(row, el.Value, min, max, step, function(v)
+		chipText.Text = Hoisted.sliderText(v, step, unit)
 		publish(el, v)
 	end)
 	return expose(el, function(v)
@@ -8808,7 +8811,7 @@ function Card:Dropdown(o)
 	corner(box, 6)
 	stroke(box, T.line, 1, 0)
 	rs.anchorLock(box, 149) -- left of the 128-wide dropdown box at 14, then 7
-	local t = label(box, dropdownText(options, multi, default), FS.desc, T.ink, Enum.FontWeight.Medium, 9)
+	local t = label(box, Hoisted.dropdownText(options, multi, default), FS.desc, T.ink, Enum.FontWeight.Medium, 9)
 	t.Position = UDim2.fromOffset(11, 0)
 	t.Size = UDim2.new(1, -34, 1, 0)
 	local chev = Icons.draw(box, "chevron", T.dim, T.chip, 0, 0, 9, IC.chev)
@@ -8822,7 +8825,7 @@ function Card:Dropdown(o)
 		allowNone = allowNone,
 		value = copy(default),
 		refresh = function()
-			t.Text = dropdownText(dd.options, dd.multi, dd.value)
+			t.Text = Hoisted.dropdownText(dd.options, dd.multi, dd.value)
 		end,
 		changed = function()
 			publish(el, dd.value)
@@ -8832,7 +8835,7 @@ function Card:Dropdown(o)
 	hoverTint(box, b, 0)
 	MOTION.press(box, b)
 	b.MouseButton1Click:Connect(function()
-		openDropdown(dd)
+		Hoisted.openDropdown(dd)
 	end)
 
 	local function apply(v: any)
@@ -8840,7 +8843,7 @@ function Card:Dropdown(o)
 		dd.value = v
 		dd.refresh()
 		if ddCurrent == dd then
-			openDropdown(dd, true) -- its items were built from the old value and options
+			Hoisted.openDropdown(dd, true) -- its items were built from the old value and options
 		end
 		if not sameValue(before, v) then
 			dd.changed()
@@ -8936,7 +8939,7 @@ function Card:Colour(o)
 	local swHit = hit(sw, 10)
 	MOTION.press(sw, swHit)
 	swHit.Activated:Connect(function()
-		openPicker(sw, { el.Value }, set, alphaEl and alphaEl.Value)
+		Hoisted.openPicker(sw, { el.Value }, set, alphaEl and alphaEl.Value)
 	end)
 	if alphaEl then
 		el.Transparency = expose(alphaEl, function(v)
@@ -8979,7 +8982,7 @@ function Card:Keybind(o)
 		rs = rs,
 	}
 	table.insert(BINDS, bind)
-	local setKey, chip = makeBindChip(row, bind, 14, function(key)
+	local setKey, chip = Hoisted.makeBindChip(row, bind, 14, function(key)
 		publish(el, key or false)
 	end)
 	rs.anchorLock(chip, 47) -- left of the key chip (26 min wide at 14, then 7)
@@ -9869,7 +9872,7 @@ do
 			VerticalAlignment = Enum.VerticalAlignment.Bottom,
 			Padding = UDim.new(0, 14), -- neighbouring glows stay apart
 		})
-		followScale(f)
+		Hoisted.followScale(f)
 		table.insert(
 			APP.conns,
 			RunService.Heartbeat:Connect(function(dt)
@@ -10214,6 +10217,11 @@ function Library:Unload()
 	if _G.__Supra == self then
 		_G.__Supra = nil
 	end
+	-- the Supra loader's one-run guard: clear it so the loader can run the script again
+	local genv = (getgenv and getgenv()) or _G
+	if type(genv.Supra) == "table" and type(genv.Supra.loaded) == "table" then
+		genv.Supra.loaded = {}
+	end
 end
 
 ----------------------------------------------------------- settings content --
@@ -10418,7 +10426,7 @@ local function buildSettingsContent()
 	-- "Supra.*", rows findable from the sidebar search.
 	local function settingsCard(k: number, name: string, icon: string, order: number)
 		local tab = SETTINGS_TABS[k]
-		local frame, body, expand = buildCard(tab.holder, name, icon, order)
+		local frame, body, expand = Hoisted.buildCard(tab.holder, name, icon, order)
 		GLASS.drop(frame) -- the settings window stays solid over the window
 		return setmetatable({
 			body = body,
@@ -10461,7 +10469,7 @@ local function buildSettingsContent()
 		Callback = function(v)
 			-- a family added without a light twin (AddTheme) is dark only
 			local hasLight = TH.variants[v .. " Light"] ~= nil
-			setTheme(if TH.isLight() and hasLight then v .. " Light" else v)
+			Hoisted.setTheme(if TH.isLight() and hasLight then v .. " Light" else v)
 			lightSwitch:SetDisabled(not hasLight)
 			lightSwitch:SetDesc(if hasLight then LIGHT_DESC else v .. " has no light twin")
 			if not hasLight then
@@ -10482,7 +10490,7 @@ local function buildSettingsContent()
 				task.defer(lightSwitch.Set, lightSwitch, false)
 				return
 			end
-			setTheme(if on then fam .. " Light" else fam)
+			Hoisted.setTheme(if on then fam .. " Light" else fam)
 			saveSettingsSoon()
 		end,
 	})
@@ -10998,7 +11006,7 @@ function Library:Window(o: { Title: string?, Folder: string?, Theme: string?, Fo
 	windowMade = true
 	local title = (o and o.Title) or "Supra"
 	brandText.Text = title
-	tileLetter.Text = string.upper(string.match(title, utf8.charpattern) or "")
+	Hoisted.tileLetter.Text = string.upper(string.match(title, utf8.charpattern) or "")
 	local folder = sanitiseName((o and o.Folder) or title)
 	CONFIG.folder = if folder ~= "" then folder else "Supra"
 	local fam = o and o.Theme and TH.byName[o.Theme]
@@ -11009,7 +11017,7 @@ function Library:Window(o: { Title: string?, Folder: string?, Theme: string?, Fo
 		if Fonts.loads(id) then
 			TH.baseFont = id
 		else
-			warn(("Supra: font %q did not load; keeping %s"):format(o.Font, FONT_FAMILY))
+			warn(("Supra: font %q did not load; keeping %s"):format(o.Font, Hoisted.FONT_FAMILY))
 		end
 	end
 	-- The opening spot stays fully on screen (the old edge clamp); only dragging
